@@ -4,6 +4,8 @@
   'use strict';
   const geo = typeof module !== 'undefined' && module.exports
     ? require('./airspace.js') : globalThis.HiveAirspace;
+  const peers = typeof module !== 'undefined' && module.exports
+    ? require('./peers.js') : globalThis.HivePeers;
   const HZ = 30, PERIOD = 8*HZ, SPEED = 36, VERTICAL = 16;
   const verticalCost = dz => dz>=0 ? dz/12 : -dz/48;
   const height = p => p.z ?? 0;
@@ -147,12 +149,16 @@
     return best ?? reason;
   }
 
+  function separation(s) {
+    const extra = s.mode==='density' ? 1.5 : s.mode==='fixed' ? .75 : 0;
+    return (12.1+extra)**2;
+  }
+
   function firstSlot(s,item,book,now) {
     const {d,options,grounded} = item;
     const speed = d.state==='scouting' ? d.scanSpeed : SPEED;
     const landing = d.state==='flight' && d.leg!=='pickup';
-    const extra = s.mode==='density' ? 1.5 : s.mode==='fixed' ? .75 : 0;
-    const gap2 = (12.1+extra)**2;
+    const gap2 = separation(s);
     const horizon = book.reduce((end,p)=>Math.max(end,p.segments.at(-1)?.end ?? now),now);
     // Grounded departures take a later slot if necessary. Airborne robots
     // must reserve their physical position for every tick spent waiting.
@@ -167,14 +173,56 @@
         if (depart>now && !grounded) segments.unshift(segment(path[0],path[0],now,depart));
         if (landing) segments.push(segment(path.at(-1),path.at(-1),arrival,
           arrival+Math.ceil(HZ*(2+(d.id%5)*.25))+1));
-        if (book.some(p=>conflict(segments,p.segments,now,gap2))) continue;
+        if (book.some(p=>{
+          if (item.meter) item.meter.checks++;
+          return conflict(segments,p.segments,now,gap2);
+        })) continue;
         item.chosen = option;
-        return {...plan,...(level ? {level} : {}),depart,goal:target(s,d),leg:d.leg,phase:d.state,
+        return {...plan,...(level ? {level} : {}),depart,goal:item.goal,leg:d.leg,phase:d.state,
           index:depart>now && !grounded ? 1 : 0,staged:grounded && depart>now};
       }
       if (!affordable) return 'energy';
     }
     return 'traffic';
+  }
+
+  // The local selector receives only the receiver's options, the common
+  // flight rules and the one-hop messages. The veto runs AFTER selection.
+  function negotiate(s,item,entries,now) {
+    const {inbox,hidden}=peers.exchange(s,item.d,entries);
+    const rules={airspace:s.airspace,mode:s.mode,net:{reserve:s.net.reserve},
+      operation:{rate:s.operation.rate}};
+    const local={checks:0}, central={checks:0};
+    const select = level => {
+      const options=level==null ? item.options : item.options.filter(o=>o.level===level);
+      if (!options.length) return 'occupied';
+      const request={...item,options,meter:local};
+      const plan=reserve(rules,request,inbox,now);
+      return typeof plan==='string' ? plan : {plan,chosen:request.chosen};
+    };
+    const proposal=peers.propose(item.d,inbox,select,p=>score(rules,p));
+    if (typeof proposal==='string') return proposal;
+    const {plan,peer,chosen}=proposal;
+    const gap2=separation(s);
+    const blocker=hidden.find(e=>{
+      central.checks++;
+      return conflict(plan.segments,e.plan.segments,now,gap2);
+    });
+    peer.localChecks=local.checks;
+    peer.remoteChecks=central.checks;
+    if (!blocker) {
+      item.chosen=chosen;
+      plan.peer=peer;
+      return plan;
+    }
+    // Only the affected robot falls back. No hidden route is transmitted
+    // to its neighbors, and a failed retry aborts the whole transaction.
+    item.meter=central;
+    const fallback=reserve(s,item,entries.map(e=>e.plan),now);
+    if (typeof fallback==='string') return fallback;
+    fallback.peer={...peer,mode:'fallback',blocker:blocker.d.id,remoteChecks:central.checks,
+      aligned:false,switched:false};
+    return fallback;
   }
 
   function forget(d) {
@@ -192,32 +240,33 @@
   // intact. Unaffected flights keep their exact old timings.
   function plan(s,blocks,change) {
     const items = [], fixed = [];
+    const keep = (d,plan) => fixed.push(s.peers ? {d,plan} : plan);
     const now = clock(s);
     for (const d of s.drones) {
       const old = d.itinerary;
       if (d.state==='drop') {
-        if (old) fixed.push(old);
+        if (old) keep(d,old);
         continue;
       }
       if (!moving(d)) continue;
       const goal = target(s,d);
       const current = old && old.phase===d.state && old.goal===goal && old.leg===d.leg;
-      if (current && !change) { fixed.push(old); continue; }
+      if (current && !change) { keep(d,old); continue; }
       // A changed restriction keeps the existing cruise layer. For a new
       // leg all permitted layers compete for the earliest departure.
       const options = choices(s.airspace,d,goal,blocks,current ? old.level : null);
       if (!options.length) return 'occupied';
-      if (current && samePath(d.path,options[0].path.slice(1))) { fixed.push(old); continue; }
+      if (current && samePath(d.path,options[0].path.slice(1))) { keep(d,old); continue; }
       const grounded = !height(d) && (!old || d.pendingDeparture || d.staged ||
         (d.state==='returning' && old.phase!=='returning'));
-      items.push({d,options,grounded});
+      items.push({d,goal,options,grounded});
     }
     const book = fixed.slice();
     items.sort((a,b)=>Number(a.grounded)-Number(b.grounded) || a.d.id-b.d.id);
     for (const item of items) {
-      item.plan = reserve(s,item,book,now);
+      item.plan = s.peers ? negotiate(s,item,book,now) : reserve(s,item,book,now);
       if (typeof item.plan==='string') return item.plan;
-      book.push(item.plan);
+      book.push(s.peers ? {d:item.d,plan:item.plan} : item.plan);
     }
     return items;
   }
@@ -233,6 +282,7 @@
   }
 
   function commit(s,items,change) {
+    if (s.peers) peers.commit(s,items,log);
     for (const {d,plan,chosen:{path,detour}} of items) {
       if (plan.level) s.airspace.levelCounts[plan.level/16-1]++;
       d.itinerary = plan;

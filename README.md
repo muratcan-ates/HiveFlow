@@ -6,6 +6,20 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında hem tek düzlemde hem üç irtifa katmanında uçuşları gösteriyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 1.3 · Komşularla uçuş koordinasyonu
+
+**Aynı bölgeye giden robotlar hangi irtifada buluşur?** Yakındaki robotlar planlarını doğrudan paylaşabilir. Her robot, duyduğu planlara bakarak kalkış zamanını ve irtifasını seçer. Merkez, duyulmayan trafikle çakışan önerileri yeniden planlar. Varsayılan uçuş planı hâlâ merkezidir.
+
+1. `index.html` dosyasını açıp **Arıza deneyi → Komşu koordinasyonu → Başlat** seç. 23. saniye civarında duraklat ve **HF-023** robotunu seç. Dört komşusundan plan alan robotun ilk tercihi 48 birimken seçtiği irtifa 16 birimdir.
+2. **Sessiz kalkış** deneyinde aynı robotu izle. 16–19. saniyelerde komşu kanalı kapalı olduğu için HF-023 bu kez 48 birimi seçer. **Sonuca git → Görevler → Kanal ve merkez** ile kanalın kapandığı anı ve merkezin yenilediği altı planı bul.
+
+| 100 robot ve 1.000 kapsül | Merkezi plan | Komşularla, 120 br | Merkezde yenilenen plan |
+|---|---:|---:|---:|
+| Üç katman | 919,60 sn | 874,83 sn | 15 / 2.041 |
+| Akıllı seçim | 846,97 sn | 866,47 sn | 8 / 2.046 |
+
+Süreler son dönüşü de kapsar. Komşu koordinasyonu üç katmanda 44,77 saniye kazandırdı. Akıllı seçimde merkezi plan 19,50 saniye daha hızlıydı. [16 karşılaştırma, deney ayarları ve modelin sınırları](docs/komsu-koordinasyonu.md)
+
 ## 1.2 · Üç boyutlu uçuş ve akıllı irtifa seçimi
 
 **Bir binayı dolaşmak mı, üzerinden geçmek mi daha hızlı?** Robotlar 16, 32 veya 48 birimde uçabilir. B1 ve B2’nin üzerinden geçmek mümkün. B3’ün etrafından dolaşmaları gerekiyor. Uçuşa kapalı R1 bölgesi her katta geçerli.
@@ -239,6 +253,7 @@ HTML, CSS ve JavaScript ile çalışır. Test ve derleme için Node.js 20 veya �
 
 ```sh
 node --test
+node scripts/peer-sweep.js
 node scripts/altitude-sweep.js
 node scripts/airspace-sweep.js
 node scripts/partition-sweep.js
@@ -258,6 +273,7 @@ node scripts/build.js
 ```
 
 - Testler görev paylaşımını, yoğunluk ölçümünü, fren sonrası toparlanmayı ve teslimatları kontrol eder. 48 referans koşusunda iki adım arasındaki en küçük mesafe bağımsız olarak da hesaplanır.
+- Komşu koordinasyonu taraması, iki filo ve iki irtifa kuralında merkezi planı üç radyo menziliyle karşılaştırır. 16 koşuda 8.800 teslimat doğrulandı. Her koşuda mesajlar, irtifa değişimleri ve merkezde yenilenen planlar olay kayıtlarıyla karşılaştırılır.
 - İrtifa taraması sabit 16 birimi, üç katmanı ve akıllı seçimi iki filo ve iki R1 takvimiyle karşılaştırır. 12 koşuda 6.600 teslimat tamamlandı. Temas veya saha ihlali kaydedilmedi.
 - Hava sahası taramasında iki filo ve dört koşul karşılaştırılır. Sekiz koşuda 4.400 farklı teslimat kaydı doğrulandı. Simülatör temas veya engel ihlali kaydetmedi.
 - Kovanlar arası iletişim taraması, bağlı çalışma ile üç kesinti düzenini karşılaştırır. 12 koşuda 8.400 teslimat tamamlandı. Çift teslim veya temas adımı görülmedi.

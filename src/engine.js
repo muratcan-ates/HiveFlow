@@ -18,6 +18,8 @@
     ? require('./mesh.js') : globalThis.HiveMesh;
   const traffic = typeof module !== 'undefined' && module.exports
     ? require('./traffic.js') : globalThis.HiveTraffic;
+  const peers = typeof module !== 'undefined' && module.exports
+    ? require('./peers.js') : globalThis.HivePeers;
   const active = d => !d.staged && (d.state === 'flight' || d.state === 'drop' || d.state === 'returning' || d.state === 'scouting');
   const DT = 1 / 30;
   const RADIUS = 6;
@@ -455,13 +457,17 @@
   // runs. Defaults are fixed so an unrelated control cannot change a drill.
   function create(options = {}) {
     const { drill = 'none' } = options;
-    if (!['none','handover','scout','hub','partition','weather','altitude'].includes(drill)) throw new RangeError('Unknown drill');
+    const peerDrill = drill === 'neighbors' || drill === 'silence';
+    const layeredDrill = drill === 'altitude' || peerDrill;
+    if (!layeredDrill && !['none','handover','scout','hub','partition','weather'].includes(drill)) throw new RangeError('Unknown drill');
     const { count = 36, scenario = 'balanced', adaptive, mode:requestedMode,
       densityOverride = null, autoFail = true, autoOutage = true,
+      coordination = 'central', peerRange = 120,
       policy = 'dance', environment = 'off', altitude = 'off', autoSurge = true, target = 100, ports = 12, hiveMode = 'single',
-      power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : ['hub','partition','weather','altitude'].includes(drill) ? {
-        environment:drill === 'weather' || drill === 'altitude' ? 'wind' : 'off',
-        altitude:drill === 'altitude' ? 'layers' : 'off',
+      power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : layeredDrill || ['hub','partition','weather'].includes(drill) ? {
+        environment:layeredDrill || drill === 'weather' ? 'wind' : 'off',
+        altitude:layeredDrill ? 'layers' : 'off',
+        coordination:peerDrill ? 'local' : 'central',
         scenario:'continuous', hiveMode:'smart', policy:'fairDance', autoFail:drill === 'partition',
       } : {
         scenario:'continuous', count:12, power:'full', autoFail:drill === 'handover',
@@ -473,6 +479,11 @@
     if (environment !== 'off' && (scenario !== 'continuous' || !['clear','urban','wind'].includes(environment))) {
       throw new RangeError('Airspace controls require continuous service and a valid environment');
     }
+    if (!['central','local'].includes(coordination) ||
+        (coordination === 'local' && !['layers','adaptive'].includes(altitude))) {
+      throw new RangeError('Local coordination requires multi-layer flights');
+    }
+    if (![60,120,240].includes(peerRange)) throw new RangeError('Invalid peer range');
     if (hiveMode !== 'single' && (scenario !== 'continuous' || !['nearest','smart'].includes(hiveMode))) {
       throw new RangeError('Multiple hives require continuous service and a valid return policy');
     }
@@ -536,7 +547,8 @@
           tick(s, frames, controls, survey, moves, remainder < DT - 1e-10);
           if (s.airspace) traffic.prepare(s);
           if (drill === 'weather' && (s.time === 17 || s.time === 55)) s.setRestriction(s.time === 17);
-          if (drill === 'altitude' && (s.time === 18 || s.time === 45)) s.setRestriction(s.time === 18);
+          if (drill === 'silence' && (s.time === 16 || s.time === 19)) s.setPeerRadio(s.time === 19);
+          if (layeredDrill && (s.time === 18 || s.time === 45)) s.setRestriction(s.time === 18);
           if (drill === 'partition' && (s.time === 12 || s.time === 150)) s.setPartition(s.time === 12);
           // A manual split may exhaust all local work. Stop here instead
           // of consuming the remaining batch or timing out during the pause.
@@ -579,6 +591,7 @@
       }
       if (connected) network.attach(s, power, autoOutage);
       if (s.operation) operation.prepare(s);
+      if (coordination === 'local') peers.attach(s,peerRange);
       if (environment !== 'off') traffic.attach(s,environment,altitude);
       if (scenario === 'recharge') charging.attach(s);
       s.fail = id => {

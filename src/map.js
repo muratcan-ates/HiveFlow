@@ -595,6 +595,70 @@ function flightMap(canvas, controls) {
   const atDock = d => d.state === 'charging' || d.state === 'waiting' ||
     (d.state === 'done' && d.readyAfterCharge);
 
+  // These are live, direct contacts. A saved flight plan can include a
+  // different set of peers, and the station relay tree is a separate layer.
+  function drawPeers(s,selectedId) {
+    const {links,range} = s.peers;
+    const selected = s.drones[(focused || selectedId)-1];
+    const color = '#ffcf5a';
+    let edges;
+    ctx.save();
+    if (selected) {
+      // The circle is a horizontal slice of the 3D range sphere at the
+      // selected robot's height. Project both ends of each real link.
+      if (!selected.muted && !s.net.blackout && selected.itinerary) {
+        const p = project(selected);
+        ctx.setLineDash([6,7]);
+        disk(p.x,p.y,range,color+'09',color+'b8',mobile ? 3 : 1.8);
+        ctx.setLineDash([]);
+      }
+      edges = links.filter(l=>l.from===selected.id || l.to===selected.id);
+    } else {
+      // A dense clique has hundreds of links. Keep short connections and
+      // limit every symbol to two spokes in the overview. Do not reorder
+      // the engine's live list, even if the simulation is paused.
+      const degree = new Uint8Array(s.drones.length+1);
+      edges = [];
+      for (const l of links.slice().sort((a,b)=>a.distance-b.distance || a.from-b.from || a.to-b.to)) {
+        if (degree[l.from]>=2 || degree[l.to]>=2) continue;
+        edges.push(l);
+        degree[l.from]++;
+        degree[l.to]++;
+      }
+    }
+    ctx.lineCap = 'round';
+    const width = (selected ? 2.7 : 1.8)*(mobile ? 1.45 : 1);
+    for (const {from,to} of edges) {
+      const a = project(s.drones[from-1]), b = project(s.drones[to-1]);
+      const path = [a,b];
+      line(path,dark+'bb',width+2.6);
+      line(path,selected ? color : color+'c4',width);
+      if (Math.hypot(a.x-b.x,a.y-b.y)>40) {
+        disk((a.x+b.x)/2,(a.y+b.y)/2,mobile ? 4.7 : 3.3,color,dark,1.8);
+      }
+    }
+    // The arcs keep neighbors distinguishable even when the projected
+    // separation is too small for the line to clear both silhouettes.
+    if (selected) {
+      for (const {from,to} of edges) {
+        const d = s.drones[(from===selected.id ? to : from)-1], p = project(d);
+        const r = d.state==='scouting' ? (mobile ? 29 : 24) : s.drones.length>50 ? 11 : 14;
+        ctx.beginPath();
+        for (const angle of [0,Math.PI]) {
+          ctx.moveTo(p.x+r*Math.cos(angle-.55),p.y+r*Math.sin(angle-.55));
+          ctx.arc(p.x,p.y,r,angle-.55,angle+.55);
+        }
+        ctx.strokeStyle = dark;
+        ctx.lineWidth = 5;
+        ctx.stroke();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
   // Only the shortest-hop tree is shown. Highlight one complete route
   // through the relays, not every possible pair within radio range.
   function drawNetwork(s, selectedId, dockVisible) {
@@ -883,8 +947,10 @@ function flightMap(canvas, controls) {
     } else if (controls.routes.checked) s.zones.forEach(z => drawRoutes(s,z));
     // In a busy hive the charging-pad spokes can cover the central marker.
     const radio = s.net && controls.radio.checked;
+    const peers = s.peers && controls.peers?.checked;
     if (s.operation && radio) drawNetwork(s,selectedId,false);
     if (s.airspace) drawAirspace(s,selectedId);
+    if (peers && s.peers.enabled !== false) drawPeers(s,selectedId);
     drawHive(s);
     for (const z of s.zones) {
       if (!s.discovery || z.detected) drawZone(z,s.discovery,s.operation);
@@ -922,7 +988,7 @@ function flightMap(canvas, controls) {
       const d = s.drones.find(d => d.id === focused);
       if (d) {
         const p = project(d);
-        if (!d.staged && (d.state === 'flight' || d.state === 'drop' || d.state === 'returning')) {
+        if (!peers && !d.staged && (d.state === 'flight' || d.state === 'drop' || d.state === 'returning')) {
           ctx.setLineDash([4,4]);
           disk(p.x,p.y,HiveEngine.SENSE,'#ffffff09','#e4f5ffcc',1.5);
           ctx.setLineDash([]);

@@ -621,7 +621,7 @@ button:disabled,select:disabled{cursor:default}
   #operationReport dl>div{padding-inline:8px}
   #operationReport dt{font-size:12px}
   #operationReport dd{font-size:14px}
-  #eventControls .select{flex:1;min-width:150px}
+  #eventControls .select{flex:1;min-width:min(100%,186px)}
 }
 @media(max-width:385px){
   #operationBar{font-size:11px;padding:7px 10px;gap:4px}
@@ -694,8 +694,8 @@ button:disabled,select:disabled{cursor:default}
 }
 
 /* Each hive has an independent charging queue. */
-#hiveChoice,#environmentChoice,#altitudeChoice{margin-bottom:9px}
-#hiveMode,#environment,#altitude{font-size:14px;height:35px;padding-inline:10px 27px;color:var(--white)}
+#hiveChoice,#environmentChoice,#altitudeChoice,#coordinationChoice,#rangeChoice{margin-bottom:9px}
+#hiveMode,#environment,#altitude,#coordination,#peerRange{font-size:14px;height:35px;padding-inline:10px 27px;color:var(--white)}
 #hubBar{padding:8px 16px 11px;background:#0c1a30;border-top:1px solid var(--line)}
 .hubStats{display:flex;align-items:center;gap:18px;font-size:13px;color:#bed0e9;margin-bottom:7px}
 .hubStats strong{margin-right:auto;color:var(--white)}
@@ -765,7 +765,7 @@ button:disabled,select:disabled{cursor:default}
   #airBar span:has(#reroutes){justify-self:end}
 }
 @media(max-width:369px){
-  #environment,#altitude{font-size:13px;padding-left:7px}
+  #environment,#altitude,#coordination{font-size:13px;padding-left:7px}
   #airBar{column-gap:5px}
   #windGauge svg:first-child{display:none}
 }
@@ -834,4 +834,49 @@ button:disabled,select:disabled{cursor:default}
 @media(max-height:470px) and (orientation:landscape){
   .large #altimeter{padding-block:3px}
   .large.altitude #layerPanel{max-height:calc(100% - 48px);top:43px}
+}
+
+/* One-hop links are live. The counters summarize committed plans. */
+#peerBar{display:flex;align-items:center;gap:8px 18px;order:-1;padding:7px 16px;color:#c4d4e9;
+  background:#101e32;border-top:1px solid #2b435e;font-size:13px}
+#peerBar strong,#peerTotals{display:flex;align-items:center;gap:7px}
+.peerState{display:grid;gap:3px}
+#peerBar.offline #peerLinks{color:#ffb581}
+#peerRadio{min-height:36px;min-width:132px;font-size:13px;color:#cce5ff;border:1px solid #416385;background:#102641;padding:0 9px}
+#peerRadio:enabled:hover{background:#1c3854}
+#peerBar.offline #peerRadio{color:#ffd882;border-color:#977934;background:#3c301c}
+#peerBar.offline #peerRadio:enabled:hover{background:#564526}
+#peerRadio:disabled{opacity:.6}
+#peerBar strong,#peerChoice input{color:#ffcf5a;accent-color:#ffcf5a}
+#peerBar svg{width:16px;height:16px}
+#peerTotals,#peerDecision{margin-inline:auto}
+#peerTotals{gap:18px}
+#peerTotals b{margin-left:3px;color:var(--white)}
+#peerDecision{color:#e0ecfd}
+#ledger #peerSelection{padding:9px 12px;background:#ffcf5a0a;border-left:3px solid #dbac42;color:#ffde93}
+#ledger #peerChecks{font-size:13px}
+#ledger #peerReport dl>div{display:flex;flex-direction:column;justify-content:space-between}
+#ledger #reportFallbacks{color:#ffcf5a}
+@media(max-width:1100px){
+  #peerBar{column-gap:12px;padding-inline:11px}
+  #peerTotals{gap:13px}
+}
+@media(max-width:670px){
+  #peerBar{font-size:12px;gap:6px 10px;padding:7px 10px}
+  #peerRadio{font-size:12px;min-width:120px;min-height:38px}
+  #peerTotals{gap:10px}
+  #peerTotals b{margin-left:2px}
+}
+@media(max-width:590px){
+  #peerBar{display:grid;grid-template-columns:1fr auto}
+  #peerRadio{grid-area:1/2}
+  #peerDecision,#peerTotals{grid-column:1/-1;margin-inline:0;justify-content:space-between}
+  #peerTotals b{margin-left:1px}
+  #peerReport dl>div{padding-inline:5px}
+}
+@media(max-height:470px) and (orientation:landscape){
+  .large.local #peerBar{padding-block:3px;display:flex;justify-content:space-between;font-size:12px}
+  .large.local #peerTotals,.large.local #peerDecision{display:none}
+  .large.local #peerRadio{min-height:32px}
+  .large.local .peerState{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 }

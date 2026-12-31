@@ -1,6 +1,6 @@
 {
   "name": "hiveflow",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Arı davranışından esinlenen 2B ve 3B afet yardımı simülasyonu",
   "license": "MIT",
   "private": true,
@@ -19,6 +19,7 @@
     "partitions": "node scripts/partition-sweep.js",
     "airspace": "node scripts/airspace-sweep.js",
     "altitude": "node scripts/altitude-sweep.js",
+    "peers": "node scripts/peer-sweep.js",
     "relay": "node scripts/relay-sweep.js",
     "sweep": "node scripts/sweep.js"
   }

@@ -8,6 +8,7 @@
   <link rel="icon" href="assets/HiveFlow.svg">
   <link rel="stylesheet" href="src/style.css">
   <script defer src="src/airspace.js"></script>
+  <script defer src="src/peers.js"></script>
   <script defer src="src/traffic.js"></script>
   <script defer src="src/auction.js"></script>
   <script defer src="src/radio.js"></script>
@@ -54,7 +55,7 @@
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v1.2.0</span>
+      <span class="version">v1.3.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -72,6 +73,8 @@
           <label for="drill"><svg aria-hidden="true"><use href="#i-transfer"/></svg>Arıza deneyi</label>
           <div class="select"><select id="drill" aria-describedby="drillHint" autocomplete="off">
             <option value="none">Standart plan</option>
+            <option value="neighbors">Komşu koordinasyonu</option>
+            <option value="silence">Sessiz kalkış</option>
             <option value="altitude">3B formasyon</option>
             <option value="weather">Değişken hava sahası</option>
             <option value="partition">Kovanlar arası kesinti</option>
@@ -93,6 +96,7 @@
           </div>
           <div id="layerPanel" hidden>
             <label id="tiltChoice" hidden><input type="checkbox" checked id="tilt">Eğik görünüm</label>
+            <label id="peerChoice" hidden><input type="checkbox" checked id="peerLayer">Komşu bağlantıları</label>
             <label id="radioChoice" hidden><input type="checkbox" checked id="radioLayer">İletişim ağı</label>
             <label><input type="checkbox" checked id="density"><span id="densityLabel">Komşu yoğunluğu</span></label>
             <label><input type="checkbox" checked id="routes"><span id="routesLabel">Görev hatları</span></label>
@@ -119,6 +123,19 @@
           </div>
           <span id="altitudeReadout"></span>
         </div>
+        <section id="peerBar" aria-label="Komşu ağı ve uçuş kararları" hidden>
+          <div class="peerState">
+            <strong><svg aria-hidden="true"><use href="#i-mesh"/></svg><span id="peerScope"></span></strong>
+            <span id="peerLinks"></span>
+          </div>
+          <div id="peerTotals">
+            <span title="Komşu planlarıyla sonuçlandırılan uçuş planları">Komşuyla <b id="peerCoordinated"></b></span>
+            <span title="Komşu mesajı alınmadan yapılan uçuş planları">Tek başına <b id="peerSolo"></b></span>
+            <span title="Robotun duyamadığı bir uçuşla çakışma öngörüldüğünde merkezin yenilediği planlar">Merkez <b id="peerFallbacks"></b></span>
+          </div>
+          <span id="peerDecision" hidden></span>
+          <button id="peerRadio" title="Sadece komşularla uçuş planı paylaşımını değiştir">Paylaşımı durdur</button>
+        </section>
         <section id="airBar" aria-label="Hava sahası" hidden>
           <strong id="airState" role="status"></strong>
           <span id="windGauge" title="Ok, rüzgârın estiği yönü gösterir">
@@ -284,6 +301,21 @@
               <option value="adaptive">3B · Akıllı seçim</option>
             </select><svg><use href="#i-chevron"/></svg></div>
           </div>
+          <div id="coordinationChoice" class="policyRow" hidden>
+            <label for="coordination">Uçuş planı</label>
+            <div class="select"><select id="coordination">
+              <option value="central" selected>Merkezi</option>
+              <option value="local">Komşularla</option>
+            </select><svg><use href="#i-chevron"/></svg></div>
+          </div>
+          <div id="rangeChoice" class="policyRow" hidden>
+            <label for="peerRange">Komşu menzili</label>
+            <div class="select"><select id="peerRange">
+              <option value="60">60 br</option>
+              <option value="120" selected>120 br</option>
+              <option value="240">240 br</option>
+            </select><svg><use href="#i-chevron"/></svg></div>
+          </div>
           <div id="operationControls" hidden>
             <div>
               <label for="target">Kapsül hedefi</label>
@@ -349,6 +381,18 @@
         <p id="networkSummary"></p>
         <p id="chargeSummary" hidden></p>
         <div id="operationReport" hidden>
+          <section id="peerReport" aria-labelledby="peerTitle" hidden>
+            <h3 id="peerTitle">Komşu koordinasyonu</h3>
+            <p id="peerSummary"></p>
+            <dl>
+              <div><dt>Komşuyla</dt><dd id="reportCoordinated"></dd></div>
+              <div><dt>Tek başına</dt><dd id="reportSolo"></dd></div>
+              <div><dt>Merkezde yenilenen</dt><dd id="reportFallbacks"></dd></div>
+            </dl>
+            <p id="peerStats"></p>
+            <p id="peerChecks"></p>
+            <p id="peerSelection" hidden></p>
+          </section>
           <section id="airReport" aria-labelledby="airTitle" hidden>
             <h3 id="airTitle">Hava sahası ve uçuş rotaları</h3>
             <p id="airSummary"></p>
@@ -434,6 +478,8 @@
         <div class="select"><select id="eventGroup">
           <option value="mission">Keşif ve görev</option>
           <option value="rescue">Devir ve roller</option>
+          <option id="peerFilter" value="peers" hidden>Komşu koordinasyonu</option>
+          <option id="peerSafetyFilter" value="peerSafety" hidden>Kanal ve merkez</option>
           <option id="airFilter" value="air" hidden>Hava sahası</option>
           <option id="meshFilter" value="mesh" hidden>Kovan bağlantısı</option>
           <option id="switchFilter" value="switches" hidden>Kovan arızaları</option>
@@ -476,6 +522,13 @@
     <article>
       <h2 id="guideTitle">Kovan modeli nasıl çalışıyor?</h2>
       <p>HiveWing taşıyıcıları HivePod kapsüllerini yardım bölgelerine götürür. Bir kapsül ancak iniş süresi dolduğunda teslim edilmiş sayılır. Harita ve talepler kurgusaldır.</p>
+      <h3>Komşu koordinasyonu</h3>
+      <p><b>Arıza deneyi → Komşu koordinasyonu → Başlat</b> ile üç irtifada plan paylaşımını izle. Sarı çizgiler doğrudan bağlantılardan bir örnek gösterir. Bir robotu işaretlediğinde veya seçtiğinde tüm güncel komşularını ve aynı irtifadaki menzilini görebilirsin. <b>Harita katmanları → Komşu bağlantıları</b> ile çizgileri gizleyebilirsin.</p>
+      <p>Harita altındaki <b>Komşuyla</b> sayacı yakın robotlardan gelen bilgiyi kullanan planları, <b>Tek başına</b> mesaj almadan verilen kararları gösterir. Robotun duyamadığı bir uçuş planıyla çakışma öngörülürse merkez planı yeniler. Her uçuş ayrıca merkezi güvenlik kontrolünden geçer.</p>
+      <p><b>Sessiz kalkış</b> deneyinde 16–19. saniyeler arasında yalnızca komşuların plan paylaşımı durur. 18. saniyede R1 kapandığında robotlar yeni rotaları komşu mesajı almadan planlar. <b>Görevler → Kanal ve merkez</b> filtresinde merkezin hangi planları neden yenilediğini görebilirsin.</p>
+      <p><b>Paylaşımı durdur</b> ve <b>Paylaşımı aç</b> düğmeleriyle komşu kanalını kendin de yönetebilirsin. Mevcut uçuşlar ve kovan radyosu bu ayardan etkilenmez. <b>Harita katmanları</b> menüsü yalnızca görünümü değiştirir.</p>
+      <p>Aynı uçuş aşamasında aynı hedefe giden komşuların en sık kullandığı irtifa önerilir. Eşitlikte alçak katman tercih edilir. Bu seçim varış ve şarj süresini en fazla bir saniye uzatabilir. Robot hareket ederken komşuları değişebilir. <b>Görevler</b> ekranında seçili robotun plan yaparken kimlerden bilgi aldığını inceleyebilirsin.</p>
+      <p>Kendi deneyin için <b>Standart plan → Sürekli operasyon → Hava sahası</b> ile bir ortam seç. <b>İrtifa</b> menüsünde <b>Üç katman</b> veya <b>Akıllı seçim</b>, ardından <b>Uçuş planı → Komşularla</b> seç. Menzil 60, 120 ya da 240 birim olabilir. Radyo kesintisinde komşu mesajları durur. Kovanlar ayrıldığında yalnızca aynı kovana bağlı robotlar komşu olabilir.</p>
       <h3>3B formasyon</h3>
       <p><b>Arıza deneyi → 3B formasyon → Başlat</b> ile farklı irtifalarda uçan robotları izle. R1, 18. saniyede kapanır ve 45. saniyede açılır. Uçuş renkleri planlanan seyir irtifasını gösterir. Haritanın altındaki sayılar, yükselme ve alçalma dahil her katmandaki uçuşları sayar. Bir robot seçerek anlık yüksekliğini görebilirsin. <b>Harita katmanları → Eğik görünüm</b> seçimini kaldırarak uçuşu tepeden izle.</p>
       <p><b>Standart plan</b> içinde önce <b>Hava sahası</b> menüsünden bir ortam seç. <b>İrtifa</b> ile tek düzlemde uçuşu, 16 birimde seyri veya üç katmanı karşılaştır. Çatılardaki sayılar bina yüksekliğini gösterir. 16 birimdeki robot önüne çıkan binaların çevresinden dolaşır. 32 birimde B1’in, 48 birimde hem B1’in hem B2’nin üzerinden geçebilir. B3 tüm katmanları aşar. R1 kapandığında her irtifada geçiş yasaktır.</p>
