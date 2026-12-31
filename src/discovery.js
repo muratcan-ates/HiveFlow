@@ -7,6 +7,7 @@
   const relay = node ? require('./relay.js') : globalThis.HiveRelay;
   const auction = node ? require('./auction.js') : globalThis.HiveAuction;
   const operation = node ? require('./operation.js') : globalThis.HiveOperation;
+  const dispatch = node ? require('./dispatch.js') : globalThis.HiveDispatch;
   const distance = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
   const standby = d => d.role === 'carrier' && d.state === 'done' && !d.target && !d.queue.length;
   const position = ({x,y}) => ({x,y});
@@ -205,6 +206,8 @@
       // Balance usage and keep proposals deterministic for equal loads.
       available.sort((a,b) => a.sorties-b.sorties || b.battery-a.battery || a.id-b.id);
     }
+    const adaptive = s.operation?.dispatch;
+    const capacity = Math.min(info.waveSize,available.length);
     let crew, selected;
     if (s.mesh?.split) {
       const batch = s.mesh.select(available,(view,tasks,count) => {
@@ -214,7 +217,8 @@
       if (!batch) return false;
       ({crew,selected} = batch);
     } else {
-      selected = recruit(s,Math.min(info.waveSize,available.length));
+      const limit = adaptive ? dispatch.size(s,available.length) : capacity;
+      selected = recruit(s,limit);
       if (!selected.length) return false;
       crew = available.slice(0,selected.length);
     }
@@ -224,7 +228,13 @@
       const counts = s.zones.map(() => 0);
       for (const t of selected) t.slot = records[t.zoneIndex].slots[counts[t.zoneIndex]++];
     }
-    const offers = auction.allocate(crew, selected.map(t => ({ id:t.id, ...t.slot })));
+    const slots = selected.map(t => ({ id:t.id, ...t.slot }));
+    let offers = auction.allocate(crew,slots);
+    if (adaptive) {
+      const pending = s.mesh.split ? selected.length : selected.length+s.zones.reduce((n,z)=>n+z.waiting,0);
+      dispatch.record(s,selected.length,Math.min(capacity,pending));
+      offers = dispatch.choose(s,available,selected,slots,offers);
+    }
     const allocations = { A:0, B:0, C:0 };
     const origins = s.drones.map(position);
     const goals = origins.slice();

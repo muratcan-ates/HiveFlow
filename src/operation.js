@@ -7,6 +7,7 @@
   const relay = node ? require('./relay.js') : globalThis.HiveRelay;
   const hubs = node ? require('./hubs.js') : globalThis.HiveHubs;
   const traffic = node ? require('./traffic.js') : globalThis.HiveTraffic;
+  const dispatch = node ? require('./dispatch.js') : globalThis.HiveDispatch;
   const LOAD_TIME = 2;
   const RETURN_TIME = 22;
   const MIN_START = 85;
@@ -65,6 +66,7 @@
     s.operation = { target, ports, activePorts:ports, reassigned:0, diversions:0, rate:6, queue:[], docks:[], returns:0,
       cycles:0, started:0, reloads:0, peakQueue:0, waitTotal:0, maxWait:0,
       sorties:0, lastDelivery:null, loadingUntil:null, returnAt:null };
+    if (s.dispatchMode==='adaptive') dispatch.attach(s.operation);
   }
 
   function prepare(s) {
@@ -190,6 +192,7 @@
       site(s,d).departures++;
     }
     if (reload) s.operation.reloads++;
+    if (s.operation.dispatch && d.sorties===0) s.operation.dispatch.unique++;
     s.operation.sorties++;
     d.sorties++;
     log(s,'sortie',d,{wave:task.wave,recovery,reload});
@@ -238,7 +241,8 @@
   function startReturn(s,group,reroute=false,preset) {
     const op = s.operation;
     if (s.hubs) {
-      const routes = preset ?? hubs.plan(s,group);
+      const view = op.dispatch && !reroute && !preset ? dispatch.returnView(s,group) : s;
+      const routes = preset ?? hubs.plan(view,group);
       if (!routes) {
         s.finished = s.stranded = true;
         s.endReason = 'noHub';

@@ -69,7 +69,11 @@
         h.sent.delete(to);
         h.bridges.delete(to);
       }
-      const refresh=degree<4 ? 30 : 45;
+      // In crowded adaptive waves, wait longer between unchanged
+      // updates to idle recipients. A new link, plan or listening slot
+      // still triggers a timely copy. The 1.5 s validity limit is unchanged.
+      const quiet=s.operation?.dispatch && degree>=12;
+      const refresh=degree<4 ? 30 : quiet ? 90 : 45;
       const packetDue=id=>!h.sent.has(id) || now-h.sent.get(id)>=refresh;
       const listening=(id,hops)=>s.drones[id-1].listenUntil>=now+delay*hops;
       const send=new Set();
@@ -80,7 +84,7 @@
       // with the largest overlap. A direct copy is never counted as extra
       // reach. Redundancy is reserved for decisions that can use both paths.
       const pressure=degree/(degree+6);
-      const leader=s.groups?.teamOf(d.id)?.leader;
+      const leader=s.groups?.leaderOf(d.id);
       let winner=null, best=0;
       for (const id of ids) {
         const relay=s.drones[id-1];
@@ -128,7 +132,7 @@
       work.sum+=winner.targets.length;
       work.jobs.push({until:now+30,count:winner.targets.length});
       const {degree,reach}=winner;
-      if (s.groups?.teamOf(d.id)?.leader===to) s.groups.relays++;
+      if (s.groups?.leaderOf(d.id)===to) s.groups.relays++;
       stats.elections++;
       stats.last={from:d.id,via:to,degree,reach,time:s.time};
       if (h.via && h.via!==to) {

@@ -11,17 +11,23 @@
   }
   const capacity=load=>Math.min(8,3+Math.floor(load/4));
 
-  function attach(s) {
+  function attach(s,elections=false) {
     const robot=id=>s.drones[id-1];
     const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
     const within=(a,b)=>distance(a,b)<=s.peers.range &&
       (!s.mesh?.split || a.hubId===b.hubId);
     const membership=new Map();
     const g=s.groups={teams:[],active:0,peak:0,formed:0,changes:0,failovers:0,guided:0,relays:0,last:null,
-      teamOf:id=>membership.get(id),refresh,record,
+      teamOf:id=>membership.get(id),
+      leaderOf(id) {
+        const team=membership.get(id);
+        if (team && (!elections || team.confirmed)) return team.leader;
+      },
+      refresh,record,
       get candidate() {
         let best=null, rank=-1;
         for (const team of g.teams) {
+          if (team.confirmed===false) continue;
           const d=robot(team.leader);
           if (d.state!=='flight' || d.staged || d.pendingDeparture || d.taskId==null) continue;
           // Prefer a team whose remaining members can elect a successor.
@@ -34,9 +40,18 @@
       },
     };
     s.failLeader=(id=g.candidate)=>{
-      if (!id || membership.get(id)?.leader!==id || s.finished) return false;
+      if (!id || g.leaderOf(id)!==id || s.finished) return false;
       return s.fail(id);
     };
+
+    function change(team,from,reason,wait) {
+      g.changes++;
+      if (reason==='failed') g.failovers++;
+      g.last=emit('groupLeader',team,from,reason);
+      if (wait!==undefined) g.last.wait=wait;
+    }
+    const ballots=elections ? (typeof module!=='undefined' && module.exports ?
+      require('./election.js') : globalThis.HiveElection).attach(s,change) : null;
 
     function emit(type,team,from,reason) {
       const e={time:s.time,type,groupId:team.id,robotId:team.leader,taskId:robot(team.leader).taskId ?? null,
@@ -49,7 +64,7 @@
     // Only an actual, valid delayed message may guide a committed flight.
     function record(d,plan,log) {
       const team=membership.get(d.id), peer=plan.peer;
-      if (!team || !peer.guide || team.leader!==peer.guide || !peer.aligned || peer.mode==='fallback') return;
+      if (!team || !peer.guide || g.leaderOf(d.id)!==peer.guide || !peer.aligned || peer.mode==='fallback') return;
       g.guided++;
       log(s,'groupGuide',{robotId:d.id,from:team.leader,groupId:team.id,taskId:d.taskId,
         amount:team.members.length,target:team.target,level:plan.level});
@@ -74,7 +89,10 @@
         }
         // A cohort must elect before listening. Even a solo carrier
         // joining or finishing can change its destination's group limit.
-        if (stable && !s.drones.some(d=>goal(d)!==priorGoal[d.id])) return;
+        if (stable && !s.drones.some(d=>goal(d)!==priorGoal[d.id])) {
+          ballots?.update(g.teams);
+          return;
+        }
       }
       next=now+15;
       const ready=new Map(), loads=new Map();
@@ -86,7 +104,7 @@
         const k=key(d);
         loads.set(k,(loads.get(k) || 0)+1);
       }
-      const teams=[];
+      const teams=[], changes=ballots ? new Map() : null;
       const linked=(a,b)=>a.id!==b.id && goal(a)===goal(b) && within(a,b);
       const rank=(a,b)=>b.battery-a.battery || a.id-b.id;
 
@@ -121,15 +139,15 @@
           goal(prior)!==old.target ? 'route' : s.mesh?.split && pool.some(d=>d.hubId!==prior.hubId) ?
             'split' : 'range';
         if (!team) {
-          emit('groupClosed',old,old.leader,reason);
+          const closed=emit('groupClosed',old,old.leader,reason);
+          if (ballots) closed.confirmed=old.confirmed;
           continue;
         }
         team.id=old.id;
         teams.push(team);
         if (old.leader===team.leader) continue;
-        g.changes++;
-        if (reason==='failed') g.failovers++;
-        g.last=emit('groupLeader',team,old.leader,reason);
+        if (ballots) changes.set(team.id,{from:old.leader,confirmed:old.confirmed,reason});
+        else change(team,old.leader,reason);
       }
 
       for (const t of teams) {
@@ -167,6 +185,7 @@
       g.teams=teams;
       g.active=membership.size;
       g.peak=Math.max(g.peak,teams.length);
+      ballots?.update(teams,changes);
     }
   }
 

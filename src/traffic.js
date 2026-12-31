@@ -200,7 +200,7 @@
       const plan=reserve(rules,request,inbox,now);
       return typeof plan==='string' ? plan : {plan,chosen:request.chosen};
     };
-    const leader=s.groups?.teamOf(item.d.id)?.leader;
+    const leader=s.groups?.leaderOf(item.d.id);
     const proposal=peers.propose(item.d,inbox,select,p=>score(rules,p),leader);
     if (typeof proposal==='string') return proposal;
     const {plan,peer,chosen}=proposal;
@@ -332,7 +332,7 @@
   }
 
   // Same-tick cohort members cannot hear each other through a delayed
-  // channel. Spread only new ground decisions over sixteen 100 ms slots.
+  // channel. Spread new ground decisions across 100 ms slots.
   // A staged robot remains on its pad with the pod until physical departure.
   function listen(s) {
     const group=[], now=clock(s);
@@ -350,11 +350,15 @@
     }
     if (s.groups) {
       // The first ground slots let leaders publish in time for followers.
-      const lead=d=>Number(s.groups.teamOf(d.id)?.leader===d.id);
+      const lead=d=>Number(s.groups.leaderOf(d.id)===d.id);
       group.sort((a,b)=>lead(b)-lead(a) || a.id-b.id);
     }
+    // Large adaptive waves need more listening slots. Grow the window
+    // from 1.5 to 3 seconds, keeping the same 100 ms clock resolution.
+    const slots=s.operation.dispatch && s.peers.channel.adaptive ?
+      Math.min(30,Math.max(15,Math.ceil(group.length/2))) : 15;
     for (let i=1;i<group.length;i++) {
-      const wait=3*Math.round(15*i/(group.length-1));
+      const wait=3*Math.round(slots*i/(group.length-1));
       if (wait) {
         group[i].listenUntil=now+wait;
         group[i].staged=true;

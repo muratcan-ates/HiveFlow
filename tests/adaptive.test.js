@@ -192,3 +192,40 @@ test('a moving recipient gets a new bridge even when the previous relay stays in
   assert.equal(read(drones[3]).via,3);
   assert.equal(a.switches,1);
 });
+
+test('dense adaptive waves suppress idle refreshes without extending packet life or skipping a listener',()=>{
+  for (const degree of [11,12]) {
+    const {s,c,drones,send,advance,read}=cell(Array.from({length:degree+1},(_,i)=>i*3));
+    s.operation={dispatch:{}};
+    send();
+    advance(45);
+    assert.equal(read(drones[1]).ageMs,1500);
+    send();
+    assert.equal(c.sent,degree===12 ? degree : degree*2);
+    advance(15);
+    if (degree===12) {
+      assert.equal(read(drones[1]),undefined);
+      drones[1].listenUntil=63;
+      send();
+      assert.equal(c.sent,degree+1);
+      advance(3);
+      assert.equal(read(drones[1]).ageMs,100);
+      advance(27);
+      send();
+      assert.equal(c.sent,degree*2);
+    } else assert.equal(read(drones[1]).ageMs,500);
+  }
+});
+
+test('adaptive wave listening slots grow with the cohort and stay within three seconds',()=>{
+  for (const [count,dispatch,seconds] of [[36,'adaptive',1.5],[100,'adaptive',2.5],
+    [250,'adaptive',3],[250,'fixed',1.5]]) {
+    const s=create({...base,count,dispatch,target:200});
+    s.step(15);
+    while (!s.discovery.wave && s.time<22) s.step();
+    const now=Math.round(s.time*30);
+    const waits=s.drones.filter(d=>d.listenUntil).map(d=>d.listenUntil);
+    assert.equal(Math.max(...waits),now+30*seconds);
+    assert(waits.every(t=>(t-now)%3===0 && t>now));
+  }
+});

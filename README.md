@@ -6,6 +6,35 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında hem tek düzlemde hem üç irtifa katmanında uçuşları gösteriyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 1.7 · Uyarlı kalkış ve mesajla lider seçimi
+
+**500 robot neden 250 robottan geç bitiriyordu?** Sabit kalkışta 500 robot son kapsülü 3,27 saniye erken teslim etti. Son taşıyıcı döndüğünde 12 şarj yuvasının hâlâ 102,20 saniyelik işi vardı. 250 robotta bu süre 25 saniyeydi. **Görevler → Operasyon süresi** artık teslimat, dönüş ve son şarjı ayrı gösteriyor.
+
+| 500 robot, 1.000 kapsül, 12 şarj yuvası | Sabit | Uyarlı | Uyarlı ve mesajla seçim |
+|---|---:|---:|---:|
+| Son teslim (sn) | 620,57 | 564,77 | 567,97 |
+| Son dönüş (sn) | 646,83 | 592,07 | 596,83 |
+| Tüm taşıyıcılar hazır (sn) | 749,03 | 672,47 | 669,50 |
+| Uçuş ve seçim paketleri | 688.491 | 485.446 | 494.182 |
+| Merkezde yenilenen plan | 644 | 576 | 606 |
+| Toplam pil puanı | 42.248,046 | 36.729,001 | 36.512,601 |
+
+Üç deneyde de 497 taşıyıcı görev aldı ve 3 robot keşif yaptı. Bu kayıp dizisinde son yardımı en erken ulaştıran seçenek **Uyarlı** oldu. Mesajla lider seçimi de açılınca son kapsül 3,20 saniye daha geç ulaştı, fakat filo bir sonraki göreve 2,97 saniye daha erken hazırdı.
+
+### Lider seçimini izle
+
+1. Tarayıcıda `index.html` dosyasını aç. **Arıza deneyi → Lider seçimi → Başlat** seç. 23. saniyede duraklatıp HF-025’i seç.
+2. 1× hızda devam et. 24. saniyede HF-004 arızalanır. HF-025 önce adaydır. Oylar gelince 24,60. saniyede lider olur. HF-034 kurtarma görevini bu oylamadan bağımsız üstlenir.
+3. **Görevler → Lider seçimleri** ile kayıtları incele. **Sonuca git** ile 100 teslimatı tamamla. %100 paket kaybında adaylar onay alamaz. Üyeler lider önerisi olmadan uçabilir.
+
+### Büyük filoyu karşılaştır
+
+Standart planda **Sürekli operasyon**, **3 · Akıllı dönüş**, **Binalar ve rüzgâr** ve **3B · Üç katman** seç. 500 robot, 1.000 kapsül ve 12 şarj noktasıyla **Kalkış dalgası → Uyarlı** seç. **Uçuş planı → Komşularla** ve **Plan kanalı → Uyarlı** altında radyo pil maliyeti, alt sürüler ve mesajla lider seçimini aç. **Görevler → Kalkış paylaşımı** yükleme öncesi kovanı değişen işleri gösterir.
+
+Tablodaki R1 ve kovan kesintilerini aynı saniyelerde uygulamak için `node scripts/fleet-sweep.js 500 base wave both` çalıştır. Eski ayarlar varsayılan olarak korunur. Aday belirleme ve grup üyeliği simülatörün konum bilgisine dayanır. Çakışmaları merkez denetler.
+
+[12 koşunun ölçümleri, şarj teşhisi ve seçim kuralları](docs/filo-ve-secim.md)
+
 ## 1.6 · Alt sürüler ve lider devri
 
 **Bir grubun lideri arızalanırsa uçuşu kim koordine eder, kapsülü kim kurtarır?** Aynı hedefe giden ve birbirine yakın taşıyıcılar, en fazla sekiz robotluk alt sürüler kurabilir. Liderin planı üyeye ulaşırsa üye, zaman ve çakışma kontrollerinden sonra aynı irtifayı seçebilir.
@@ -318,6 +347,7 @@ HTML, CSS ve JavaScript ile çalışır. Test ve derleme için Node.js 20 veya �
 
 ```sh
 node --test
+node scripts/fleet-sweep.js
 node scripts/group-sweep.js
 node scripts/adaptive-sweep.js
 node scripts/channel-sweep.js
@@ -341,6 +371,7 @@ node scripts/build.js
 ```
 
 - Testler görev paylaşımını, yoğunluk ölçümünü, fren sonrası toparlanmayı ve teslimatları kontrol eder. 48 referans koşusunda iki adım arasındaki en küçük mesafe bağımsız olarak da hesaplanır.
+- Filo taraması 250 ve 500 robotta ilk pil, şarj yuvası, kalkış ve oylama ayarlarını karşılaştırır. Görev sahiplerini, farklı taşıyıcı sayısını, son dolumu, oy çoğunluğunu ve radyo tüketimini doğrular.
 - Alt sürü taraması 100, 250 ve 500 robotta aynı görevleri gruplar açık ve kapalı olarak çalıştırır. Her filo için ayrıca bir lider arızası sınanır. Tek bir filoyu çalıştırmak için `node scripts/group-sweep.js 500` yeterli.
 - Akıllı aktarım taraması eski aktarım kuralını uyarlı kanalla eşleştirir ve uzun görevde doğrudan iletimi de sınar. Her robotun radyo harcaması filo toplamıyla karşılaştırılır.
 - Plan aktarımı taraması iki filo boyutunda doğrudan ve aktarmalı kanalları karşılaştırır. Gönderimlerin toplamını, karar mesajlarını, teslimatları, dönüşleri ve uçuş aralığını denetler.

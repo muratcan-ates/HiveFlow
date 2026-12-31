@@ -150,7 +150,7 @@
     }
 
     function wait() {
-      if (mesh.awaiting || ((s.drill === 'regroup' || s.drill === 'economy' || s.drill === 'leadership') && s.time < 60) || (s.drill === 'partition' && s.time < 150) ||
+      if (mesh.awaiting || ((s.drill === 'regroup' || s.drill === 'economy' || s.drill === 'leadership' || s.drill === 'election') && s.time < 60) || (s.drill === 'partition' && s.time < 150) ||
           (s.drill === 'hub' && s.time < 105)) return;
       mesh.awaiting = true;
       log('syncWait',mesh.pending);

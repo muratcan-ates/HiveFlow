@@ -726,7 +726,7 @@ function flightMap(canvas, controls) {
 
   // Mark all leaders, but draw membership links only for the selected team.
   // Staged members have a pause symbol at their pad, not an aircraft.
-  const teamColor = '#5af4dc';
+  const teamColor = '#5af4dc', candidateColor = '#ffb55b';
   function drawTeamLinks(s,team) {
     const leader = project(s.drones[team.leader-1]);
     ctx.save();
@@ -735,7 +735,7 @@ function flightMap(canvas, controls) {
       if (id === team.leader) continue;
       const points = [leader,project(s.drones[id-1])];
       line(points,dark,mobile ? 8 : 6);
-      line(points,teamColor,mobile ? 5 : 3);
+      line(points,team.confirmed === false ? candidateColor : teamColor,mobile ? 5 : 3);
     }
     ctx.restore();
   }
@@ -747,6 +747,18 @@ function flightMap(canvas, controls) {
       const size = (mobile ? 14 : 10) + (team === selectedTeam ? 4 : 0);
       ctx.save();
       ctx.translate(p.x,p.y < 30 ? p.y+22 : p.y-22);
+      if (team.confirmed === false) {
+        ctx.beginPath();
+        ctx.arc(0,0,size*.57,0,2*Math.PI);
+        ctx.fillStyle = dark;
+        ctx.fill();
+        ctx.strokeStyle = candidateColor;
+        ctx.lineWidth = 3;
+        if (team.electionState === 'timeout') ctx.setLineDash([3,3]);
+        ctx.stroke();
+        ctx.restore();
+        continue;
+      }
       ctx.rotate(Math.PI/4);
       ctx.strokeStyle = dark;
       ctx.lineWidth = 5;

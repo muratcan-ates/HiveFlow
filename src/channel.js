@@ -208,7 +208,7 @@
     }
   }
 
-  const api={attach};
+  const api={attach,sample};
   if (typeof module!=='undefined' && module.exports) module.exports=api;
   else globalThis.HiveChannel=api;
 })();

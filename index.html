@@ -10,6 +10,7 @@
   <script defer src="src/airspace.js"></script>
   <script defer src="src/radio-energy.js"></script>
   <script defer src="src/adaptive.js"></script>
+  <script defer src="src/election.js"></script>
   <script defer src="src/groups.js"></script>
   <script defer src="src/channel.js"></script>
   <script defer src="src/peers.js"></script>
@@ -22,6 +23,7 @@
   <script defer src="src/hubs.js"></script>
   <script defer src="src/relay.js"></script>
   <script defer src="src/charging.js"></script>
+  <script defer src="src/dispatch.js"></script>
   <script defer src="src/operation.js"></script>
   <script defer src="src/discovery.js"></script>
   <script defer src="src/engine.js"></script>
@@ -59,7 +61,7 @@
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v1.6.0</span>
+      <span class="version">v1.7.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -77,6 +79,7 @@
           <label for="drill"><svg aria-hidden="true"><use href="#i-transfer"/></svg>Arıza deneyi</label>
           <div class="select"><select id="drill" aria-describedby="drillHint" autocomplete="off">
             <option value="none">Standart plan</option>
+            <option value="election">Lider seçimi</option>
             <option value="leadership">Lider devri</option>
             <option value="economy">Akıllı aktarım</option>
             <option value="regroup">Bağlantı kurtarma</option>
@@ -126,6 +129,7 @@
           <div>
             <strong id="groupState"></strong>
             <span id="groupDetail"></span>
+            <span id="electionLive" hidden></span>
           </div>
           <button id="failLeader" aria-describedby="groupDetail" title="Lideri devre dışı bırak" disabled><svg aria-hidden="true"><use href="#i-power"/></svg><span>Lideri devre dışı bırak</span></button>
         </section>
@@ -331,6 +335,14 @@
               <option value="adaptive">3B · Akıllı seçim</option>
             </select><svg><use href="#i-chevron"/></svg></div>
           </div>
+          <div class="policyRow" id="dispatchChoice" hidden>
+            <label for="dispatch">Kalkış dalgası</label>
+            <div class="select"><select id="dispatch">
+              <option value="fixed" selected>Sabit</option>
+              <option value="adaptive">Uyarlı</option>
+            </select><svg aria-hidden="true"><use href="#i-chevron"/></svg></div>
+          </div>
+          <p id="dispatchLive" hidden></p>
           <div id="coordinationChoice" class="policyRow" hidden>
             <label for="coordination">Uçuş planı</label>
             <div class="select"><select id="coordination">
@@ -390,6 +402,10 @@
             <label id="subswarmOption" title="Aynı hedefe giden robotlar kendi liderlerini seçer" hidden>
               <input type="checkbox" id="subswarm">Alt sürüler
             </label>
+            <label id="electionOption" hidden>
+              <input type="checkbox" id="elections" aria-describedby="electionHint">Mesajla lider seçimi
+            </label>
+            <p id="electionHint" hidden></p>
           </div>
           <div id="operationControls" hidden>
             <div>
@@ -456,6 +472,38 @@
         <p id="networkSummary"></p>
         <p id="chargeSummary" hidden></p>
         <div id="operationReport" hidden>
+          <section id="electionReport" aria-labelledby="electionTitle" hidden>
+            <h3 id="electionTitle">Mesajla lider seçimi</h3>
+            <p id="electionSummary"></p>
+            <dl>
+              <div><dt>Onaylanan</dt><dd id="wonCount"></dd></div>
+              <div><dt>Tekrar</dt><dd id="retryCount"></dd></div>
+              <div><dt>Pil puanı</dt><dd id="electionCost"></dd></div>
+            </dl>
+            <p id="electionStats"></p>
+            <p id="electionTraffic"></p>
+            <p id="electionLast"></p>
+          </section>
+          <section id="dispatchReport" aria-labelledby="dispatchTitle" hidden>
+            <h3 id="dispatchTitle">Uyarlı kalkış dalgaları</h3>
+            <dl>
+              <div><dt>Dalga</dt><dd id="dispatchWaves"></dd></div>
+              <div><dt>En geniş dalga</dt><dd id="dispatchPeak"></dd></div>
+              <div><dt>Farklı taşıyıcı</dt><dd id="dispatchUnique"></dd></div>
+            </dl>
+            <p id="dispatchSummary"></p>
+            <p id="dispatchShare"></p>
+          </section>
+          <section id="timingReport" aria-labelledby="timingTitle">
+            <h3 id="timingTitle">Operasyon süresi</h3>
+            <div id="timingTrack" aria-hidden="true" hidden><i></i><i></i><i></i></div>
+            <dl>
+              <div><dt>Son teslim</dt><dd id="lastDropTime"></dd></div>
+              <div><dt>Son dönüş</dt><dd id="lastHomeTime"></dd></div>
+              <div><dt>Dönüş sonrası</dt><dd id="afterHomeTime"></dd></div>
+            </dl>
+            <p id="timingNote"></p>
+          </section>
           <section id="groupReport" aria-labelledby="groupTitle" hidden>
             <h3 id="groupTitle">Alt sürüler ve liderler</h3>
             <p id="groupSummary"></p>
@@ -615,6 +663,8 @@
         <div class="select"><select id="eventGroup">
           <option value="mission">Keşif ve görev</option>
           <option value="rescue">Devir ve roller</option>
+          <option id="electionFilter" value="elections" hidden>Lider seçimleri</option>
+          <option id="dispatchFilter" value="dispatchShare" hidden>Kalkış paylaşımı</option>
           <option id="groupFilter" value="groups" hidden>Alt sürüler</option>
           <option id="leaderFilter" value="groupLeader" hidden>Lider değişimleri</option>
           <option id="failoverFilter" value="groupFailover" hidden>Arızada lider devri</option>
@@ -664,16 +714,22 @@
     <article>
       <h2 id="guideTitle">Kovan modeli nasıl çalışıyor?</h2>
       <p>HiveWing taşıyıcıları HivePod kapsüllerini yardım bölgelerine götürür. Bir kapsül ancak iniş süresi dolduğunda teslim edilmiş sayılır. Harita ve talepler kurgusaldır.</p>
+      <h3>Mesajla lider seçimi</h3>
+      <p><b>Arıza deneyi → Lider seçimi → Başlat</b> ile kovanlar ayrıldığında grubun nasıl lider seçtiğini izle. 23. saniyede duraklat, HF-025’i seç ve 1× hızda devam et. 24. saniyedeki arızadan sonra HF-025 oy bekler. Turuncu çember adayı, turkuaz baklava onay alan lideri gösterir.</p>
+      <p>Aday kendi oyuyla başlar. Üyelerin yarısından fazlasının oyunu alınca lider olur. Üç turda çoğunluk sağlanamazsa grup iki saniye bekler. Kesikli turuncu çember bu beklemeyi gösterir. Oylama sürerken robotlar uçuşlarına devam eder ve adayın irtifa önerisi öncelik kazanmaz.</p>
+      <p><b>Görevler → Lider seçimleri</b> ile adayları, oyları ve geçen süreyi incele. Seçim paketleri plan paketlerinden ayrı sayılır. Radyo tüketimi her iki türü kapsar. Kendi planında denemek için Uyarlı plan kanalında <b>Alt sürüler</b>, <b>Radyo pil maliyeti</b> ve <b>Mesajla lider seçimi</b> seçeneklerini aç.</p>
       <h3>Lider devri</h3>
       <p><b>Arıza deneyi → Lider devri → Başlat</b> ile 36 robotu izle. Kovanlar 20–60. saniyelerde ayrı çalışır. 24. saniyede bir lider devre dışı kalır. <b>Görevler → Arızada lider devri</b> filtresinden yeni lideri bulabilirsin. Kapsülün kurtarılması ayrı bir görevdir.</p>
       <p><b>Plan kanalı → Uyarlı → Alt sürüler</b> seçiliyken aynı hedefe giden yakın taşıyıcılar gruplar kurar. Yoğunluk arttıkça grup kapasitesi 3’ten 8’e kadar çıkar. Lider seçiminde önce erişilebilen üye sayısı, eşitlikte kalan pil dikkate alınır. Turkuaz baklavalar liderleri gösterir.</p>
       <p>23. saniyede duraklatıp <b>HF-007</b> robotunu seç. Turkuaz kesikli çizgiler grubunu gösterir. Devam ettiğinde liderin nasıl değiştiğini izle. <b>Lideri devre dışı bırak</b> ile de çubukta belirtilen lideri sınayabilirsin. Geriye tek robot kalırsa grup dağılır.</p>
       <p>Üyeler, geçerli bir mesaj aldıklarında liderin seyir irtifasına öncelik verir. Merkez uçuşları çakışmalara karşı kontrol eder. <b>Liderle plan</b> bu öneriyle gerçekleşen planları, <b>Arızada devir</b> bir lider arızalandığında hemen yerine bir başkasının seçildiği durumları sayar.</p>
       <h3>Büyük filolar</h3>
+      <p>Uyarlı kalkışta bir kapsülü yüklemeden önce farklı bir kovanın taşıyıcısı seçilebilir. <b>Görevler → Kalkış paylaşımı</b> bu kararları gösterir. Arıza nedeniyle kapsül devri ayrıca sayılır. Kovanlar ayrıyken aralarında yeni paylaşım yapılmaz.</p>
+      <p>Üç kovanlı ve çok katmanlı uçuşta <b>Kalkış dalgası → Uyarlı</b> seç. İlk dalgadan sonra kalan yük dalgalara dağıtılır. Son dalganın büyüklüğünü ayarlarda, en geniş dalgayı ve görev alan farklı taşıyıcıları <b>Görevler</b> ekranında görebilirsin. Aynı koşullarda <b>Sabit</b> seçeneğini de dene. Operasyon süresini karşılaştırırken son teslimden sonra dönüş ve şarj için geçen süreye dikkat et.</p>
       <p>250 veya 500 robot için sürekli operasyonda üç kovanı ve bir hava sahasını aç. İrtifayı <b>Üç katman</b> veya <b>Akıllı seçim</b> yap. Tüm filo aynı anda kalkmaz. Dalga başına taşıyıcı sınırı robot sayısının altında görünür.</p>
       <h3>Akıllı aktarım</h3>
       <p><b>Arıza deneyi → Akıllı aktarım → Başlat</b> ile 36 robotun plan paylaşımını izle. Mavi halka son seçilen aracı robotu kısa süre gösterir. Haritadan bir robot seçtiğinde radyo tüketimi o robota ait olur. <b>Görevler → Akıllı aktarım</b> bölümünden son kararı, <b>Aracı değişimleri</b> filtresinden önceki seçimleri inceleyebilirsin.</p>
-      <p><b>Plan kanalı → Uyarlı</b> ile yeni planlar, yeni komşular ve kalkış sırası bekleyen robotlar öncelik alır. Değişmeyen bir plan normalde dörtten az komşu varsa 1 saniye, daha kalabalık bir grupta 1,5 saniye sonra yeniden gönderilir. <b>Atlanan</b> oranı olası doğrudan gönderimler içinde bilinçli olarak atlananların payıdır. Kayıp paketler ve pil nedeniyle engellenenler bu sayıya girmez.</p>
+      <p><b>Plan kanalı → Uyarlı</b> ile yeni planlar, yeni komşular ve kalkış sırası bekleyen robotlar öncelik alır. Değişmeyen bir plan normalde dörtten az komşu varsa 1 saniye, daha kalabalık bir grupta 1,5 saniye sonra yeniden gönderilir. Kalkış dalgası da uyarlıysa en az 12 komşusu olan robot, karar beklemeyen alıcılara aynı planı 3 saniye arayla gönderir. <b>Atlanan</b> oranı olası doğrudan gönderimler içinde bilinçli olarak atlananların payıdır. Kayıp paketler ve pil nedeniyle engellenenler bu sayıya girmez.</p>
       <p>Aracı seçilirken menzil dışındaki robotlara erişim, bekleyen robotlar ve kullanılabilir pil dikkate alınır. Grup kalabalıklaştıkça son bir saniyede az iş alan komşulara daha çok şans verilir. Bir aracı seçilse de ona yollanan paket kaybolabilir. <b>Yeniden yayın</b>, aracının en az bir robota ilettiği planları sayar.</p>
       <p><b>Radyo pil maliyeti</b> açıkken plan kanalındaki gönderimler ve geçerli alımlar robotun pilinden düşer. Kaybolan paket de gönderim enerjisi tüketir. Her alıcı için maliyet 0,0002 + 0,0001 × (uzaklık / 120)² pil puanıdır. Bir paket almak 0,0001 puandır. Uçuş için gereken enerji ve pil rezervi korunur.</p>
       <p>Bunlar simülasyon için seçilmiş katsayılardır. Komşu listelerini ve kalkış sırasını paylaşmanın maliyeti sıfır varsayılır. <b>Görevler → Radyo tüketimi</b> altında her robotun harcadığı puanları inceleyebilirsin. Tam dolu bir pil 100 puandır.</p>
@@ -681,7 +737,7 @@
       <p><b>Arıza deneyi → Bağlantı kurtarma → Başlat</b> ile 36 robotun uçuşunu izle. 7–11. saniyelerde radyolar susar. 18–45. saniyelerde R1 kapanır. 20–60. saniyelerde kovanlar ayrı çalışır. Bu sırada robotlar yalnızca kendi gruplarında plan aktarabilir.</p>
       <p>Sarı çizgiler doğrudan bağlantıları, pembe kesikli oklar hâlâ kullanılabilen aktarmalı mesajları örnekler. Pembe halka aracı robotu işaretler. 18. saniyede <b>HF-006</b> robotunu seç. <b>Görevler</b> ekranında plan yapılırken hangi mesajın kaç milisaniyelik olduğunu incele. <b>Plan aktarımları</b> filtresi aracı robotlardan bilgi alan kararları gösterir.</p>
       <p><b>Plan kanalı</b> menüsünde <b>Anlık</b> seçimiyle komşular karar anında plan paylaşır. <b>Doğrudan</b> modunda plan paketleri gecikmeli ulaşır ve bazıları kaybolabilir. <b>Aktarmalı</b> modunda bir komşu paketi bir adım daha iletebilir. Her adımda gecikme ve kayıp olasılığı tekrar uygulanır.</p>
-      <p>Gecikmeli kanallarda yerdeki robotlar kalkış kararlarını en fazla 1,5 saniyelik bir dinleme süresine yayar. Doğrudan ve Aktarmalı seçimlerinde uçuş planları değiştiğinde ve yarım saniyede bir paylaşılır. Robotlar 1,5 saniyeden eski mesajları kullanmaz. Aynı planın iki kopyası da geçerliyse doğrudan geleni seçerler.</p>
+      <p>Gecikmeli kanallarda yerdeki robotlar kalkış kararlarını normalde 1,5 saniyeye yayar. Kalkış dalgası ve plan kanalı birlikte uyarlıysa bu süre yoğunlukla birlikte 3 saniyeye kadar çıkar. Doğrudan ve Aktarmalı seçimlerinde uçuş planları değiştiğinde ve yarım saniyede bir paylaşılır. Robotlar 1,5 saniyeden eski mesajları kullanmaz. Aynı planın iki kopyası da geçerliyse doğrudan geleni seçerler.</p>
       <p><b>Dizi</b> numarası rastgele kayıpları belirler. Aynı koşulları tekrarlamak için bu numarayı koru. Harita altındaki kayıp oranı deneyde gerçekleşen kaybı, <b>Aktarımla</b> sayacı ise planlamada kullanılan aracı robot mesajlarını gösterir.</p>
       <h3>Komşu koordinasyonu</h3>
       <p><b>Arıza deneyi → Komşu koordinasyonu → Başlat</b> ile üç irtifada plan paylaşımını izle. Sarı çizgiler doğrudan bağlantılardan bir örnek gösterir. Bir robotu işaretlediğinde veya seçtiğinde tüm güncel komşularını ve aynı irtifadaki menzilini görebilirsin. <b>Harita katmanları → Komşu bağlantıları</b> ile çizgileri gizleyebilirsin.</p>

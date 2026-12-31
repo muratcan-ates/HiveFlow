@@ -483,20 +483,22 @@
   // runs. Defaults are fixed so an unrelated control cannot change a drill.
   function create(options = {}) {
     const { drill = 'none' } = options;
-    const splitDrill = drill==='regroup' || drill==='economy' || drill==='leadership';
+    const leaderDrill = drill==='leadership' || drill==='election';
+    const splitDrill = drill==='regroup' || drill==='economy' || leaderDrill;
     const peerDrill = splitDrill || drill==='neighbors' || drill==='silence';
     const layeredDrill = drill === 'altitude' || peerDrill;
     if (!layeredDrill && !['none','handover','scout','hub','partition','weather'].includes(drill)) throw new RangeError('Unknown drill');
     const { count = 36, scenario = 'balanced', adaptive, mode:requestedMode,
       densityOverride = null, autoFail = true, autoOutage = true,
       coordination = 'central', peerRange = 120,
+      dispatch:dispatchMode = 'fixed', elections = false,
       subswarm = false, channel = 'instant', radioPower = channel==='adaptive', delayMs = 300, loss = 20, seed = 42,
       policy = 'dance', environment = 'off', altitude = 'off', autoSurge = true, target = 100, ports = 12, hiveMode = 'single',
       power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : layeredDrill || ['hub','partition','weather'].includes(drill) ? {
         environment:layeredDrill || drill === 'weather' ? 'wind' : 'off',
         altitude:layeredDrill ? 'layers' : 'off',
         coordination:peerDrill ? 'local' : 'central',
-        subswarm:drill==='leadership',
+        subswarm:leaderDrill, elections:drill==='election',
         channel:drill==='regroup' ? 'relay' : splitDrill ? 'adaptive' : 'instant',
         // Seed 4 makes the alternate path visible at the first R1 closure.
         seed:splitDrill ? 4 : 42,
@@ -514,6 +516,13 @@
     if (!['central','local'].includes(coordination) ||
         (coordination === 'local' && !['layers','adaptive'].includes(altitude))) {
       throw new RangeError('Local coordination requires multi-layer flights');
+    }
+    if (!['fixed','adaptive'].includes(dispatchMode) || (dispatchMode==='adaptive' &&
+        (scenario!=='continuous' || hiveMode==='single' || !['layers','adaptive'].includes(altitude)))) {
+      throw new RangeError('Adaptive dispatch requires continuous service, three hives and multiple layers');
+    }
+    if (typeof elections!=='boolean' || (elections && (!subswarm || !radioPower))) {
+      throw new RangeError('Ballot messages require subgroups and radio energy');
     }
     if (typeof subswarm!=='boolean' || (subswarm && channel!=='adaptive')) {
       throw new RangeError('Subgroups require the adaptive plan channel');
@@ -583,7 +592,7 @@
     const moves = drones.map(() => ({ x:0, y:0, dx:0, dy:0, brake:0, risk:0, avoiding:false, heldBy:null }));
     let ticks = 0, remainder = 0, survey;
     const s = {
-      time: 0, drones, zones, stats, scenario, drill, hiveMode, mode, adaptive: mode !== 'off', densityOverride,
+      time: 0, drones, zones, stats, scenario, drill, hiveMode, mode, dispatchMode, adaptive: mode !== 'off', densityOverride,
       hive: { ...HIVE },
       disruption: scenario === 'braking' ? { id: front.id, start: 9, end: 11.5 } : null,
       corridor: scenario === 'corridor' ? { ...GATE } : null, finished: false,
@@ -608,7 +617,7 @@
           if (layeredDrill && (s.time === 18 || s.time === 45)) s.setRestriction(s.time === 18);
           if (drill === 'partition' && (s.time === 12 || s.time === 150)) s.setPartition(s.time === 12);
           if (splitDrill && (s.time===20 || s.time===60)) s.setPartition(s.time===20);
-          if (drill==='leadership' && s.time===24 && !s.failLeader()) {
+          if (leaderDrill && s.time===24 && !s.failLeader()) {
             s.events.push({type:'skippedFailure',time:s.time,robotId:null,taskId:null,target:null,
               from:null,bids:0,reason:'noFlight'});
           }
@@ -639,6 +648,7 @@
         s.setPartition = value => {
           if (!s.mesh.toggle(value)) return false;
           s.peers?.channel?.reset();
+          s.election?.reset();
           network.refresh(s);
           survey.sync(true);
           s.groups?.refresh(true);
@@ -658,7 +668,7 @@
       if (connected) network.attach(s, power, autoOutage);
       if (s.operation) operation.prepare(s);
       if (coordination === 'local') peers.attach(s,peerRange,{channel,delayMs,loss,seed,radioPower});
-      if (subswarm) (typeof module!=='undefined' && module.exports ? require('./groups.js') : globalThis.HiveGroups).attach(s);
+      if (subswarm) (typeof module!=='undefined' && module.exports ? require('./groups.js') : globalThis.HiveGroups).attach(s,elections);
       if (environment !== 'off') traffic.attach(s,environment,altitude);
       if (scenario === 'recharge') charging.attach(s);
       s.fail = id => {
