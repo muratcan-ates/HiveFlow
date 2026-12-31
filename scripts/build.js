@@ -26,7 +26,7 @@ function dataURL(name) {
   return 'data:' + type + ';base64,' + bytes.toString('base64');
 }
 
-// Inlining a deferred script disables defer. Move all four scripts to the
+// Inlining a deferred script disables defer. Move deferred scripts to the
 // end of the body, preserving order and separate classic script scopes.
 const scripts = [];
 let html = read('index.html').toString()

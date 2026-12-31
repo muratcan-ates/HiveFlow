@@ -2,6 +2,9 @@
 (function () {
   'use strict';
 
+  const relay = typeof module !== 'undefined' && module.exports
+    ? require('./relay.js') : globalThis.HiveRelay;
+  const active = d => d.state === 'flight' || d.state === 'drop';
   const DT = 1 / 30;
   const RADIUS = 6;
   const SENSE = 55;
@@ -47,21 +50,26 @@
 
   // Reserve one capsule per request. Largest remainders keep the integer total
   // exact. Recruitment is a model choice, not a fit to real bee measurements.
-  function dispatch(origins, zones, urgent) {
+  function requests(count, zones, urgent) {
     const shares = urgent ? [0.6, 0.2, 0.2] : [1 / 3, 1 / 3, 1 / 3];
-    const quotas = shares.map(share => share * origins.length);
+    const quotas = shares.map(share => share * count);
     const remaining = quotas.map(Math.floor);
     const order = [0, 1, 2].sort((a, b) =>
       (quotas[b] - remaining[b]) - (quotas[a] - remaining[a]));
-    const extra = origins.length - remaining.reduce((a, b) => a + b, 0);
+    const extra = count - remaining.reduce((a, b) => a + b, 0);
     for (let i = 0; i < extra; i++) remaining[order[i]]++;
 
-    const slots = zones.map((z, i) => {
+    return zones.map((z, i) => {
       z.priority = urgent && i === 0 ? 2 : 1;
       z.demand = remaining[i];
       z.delivered = 0;
       return lattice(z, z.demand, 20, 3).map(p => ({ ...p, target: z.id }));
     });
+  }
+
+  function dispatch(origins, zones, urgent) {
+    const slots = requests(origins.length, zones, urgent);
+    const remaining = slots.map(group => group.length);
     return origins.map(origin => {
       let winner = 0, best = -1;
       zones.forEach((z, i) => {
@@ -118,10 +126,10 @@
   function fixedSteer(drones, moves, controls) {
     for (let i = 0; i < drones.length; i++) {
       const a = drones[i];
-      if (a.state === 'done') continue;
+      if (!active(a)) continue;
       for (let j = 0; j < i; j++) {
         const b = drones[j];
-        if (b.state === 'done') continue;
+        if (!active(b)) continue;
         const x = a.x - b.x, y = a.y - b.y, d2 = x * x + y * y;
         if (d2 > SENSE ** 2 || d2 === 0) continue;
         const u = a.vx - b.vx, v = a.vy - b.vy;
@@ -167,10 +175,10 @@
     for (const d of drones) d.neighbors = d.density = 0;
     for (let i = 0; i < drones.length; i++) {
       const a = drones[i];
-      if (a.state === 'done') continue;
+      if (!active(a)) continue;
       for (let j = 0; j < i; j++) {
         const b = drones[j];
-        if (b.state === 'done') continue;
+        if (!active(b)) continue;
         const d2 = dist2(a, b);
         if (d2 > SENSE * SENSE) continue;
         const weight = 1 - Math.sqrt(d2) / SENSE;
@@ -203,7 +211,7 @@
       const headway = 0.2 + 0.3 * rho;
       let looming = 0, cap = speed, side = 0;
       for (const b of drones) {
-        if (a === b || b.state === 'done') continue;
+        if (a === b || !active(b)) continue;
         const dx = b.x - a.x, dy = b.y - a.y;
         const d2 = dx * dx + dy * dy;
         const along = dx * ex + dy * ey;
@@ -268,7 +276,7 @@
       min2 = Infinity;
       for (let i = 0; i < s.drones.length; i++) {
         for (let j = 0; j < i; j++) {
-          if (s.drones[i].state === 'done' || s.drones[j].state === 'done') continue;
+          if (!active(s.drones[i]) || !active(s.drones[j])) continue;
           const d2 = sweptDistance2(s.drones[i], s.drones[j], moves[i], moves[j]);
           min2 = Math.min(min2, d2);
           if (d2 >= GUARD_DISTANCE2) continue;
@@ -295,6 +303,11 @@
   }
 
   function tick(s, frames, controls) {
+    if (s.tasks) {
+      relay.beforeStep(s);
+      if (s.finished) return;
+    }
+    const recovery = s.tasks && s.drones.some(d => active(d) && s.tasks[d.taskId - 1].transfers);
     const next = frames.findIndex(f => f.time >= s.time);
     const index = next < 0 ? frames.length - 1 : next;
     const a = frames[index - 1], b = frames[index];
@@ -303,7 +316,15 @@
     const moves = s.drones.map((d, i) => {
       const p = a.points[i], q = b.points[i];
       const m = { x: 0, y: 0, dx: 0, dy: 0, brake: 0, risk: 0, avoiding: false };
-      if (d.state === 'flight') {
+      if (recovery && d.state === 'flight') {
+        // Fly exactly to the released pod, then exactly to its reserved pad.
+        // Never cut a corner when a single tick would overshoot a waypoint.
+        const nextPoint = d.leg === 'pickup' ? s.tasks[d.taskId - 1].pickup : d.slot;
+        const dx = nextPoint.x - d.x, dy = nextPoint.y - d.y;
+        const scale = Math.min(1, 60 * DT / (Math.hypot(dx, dy) || 1));
+        m.x = dx * scale;
+        m.y = dy * scale;
+      } else if (d.state === 'flight') {
         // Track each guide point with a finite response time. A pilot can lag
         // behind its guide during a maneuver and catch up gradually afterwards.
         m.x = (p.x + (q.x - p.x) * ease - d.x) * 2 * DT;
@@ -311,8 +332,12 @@
       }
       return m;
     });
-    if (s.mode === 'fixed') fixedSteer(s.drones, moves, controls);
-    if (s.mode === 'density') densitySteer(s.drones, moves, controls, s.densityOverride);
+    // A reserved recovery leg uses its agreed path. The independent guard
+    // remains active for both recovery and first-wave flights.
+    if (!recovery) {
+      if (s.mode === 'fixed') fixedSteer(s.drones, moves, controls);
+      if (s.mode === 'density') densitySteer(s.drones, moves, controls, s.densityOverride);
+    }
     if (s.disruption) limit(s, moves);
     guard(s, moves);
     let held = 0;
@@ -331,11 +356,16 @@
       d.y += m.y;
       d.vx = m.x / DT;
       d.vy = m.y / DT;
-      if (d.state === 'flight' && index === frames.length - 1 && dist2(d, d.slot) < 1) {
-        d.state = 'drop';
+      if (d.state === 'flight' && index === frames.length - 1) {
+        const goal = d.leg === 'pickup' ? s.tasks[d.taskId - 1].pickup : d.slot;
+        if (dist2(d, goal) < (recovery ? 1e-12 : 1)) {
+          if (s.tasks) relay.arrive(s, d);
+          else d.state = 'drop';
+        }
       } else if (d.state === 'drop') {
         d.progress = Math.min(1, d.progress + DT / (2 + (d.id % 5) * 0.25));
         if (d.progress === 1) {
+          if (s.tasks) relay.complete(s, d);
           d.state = 'done';
           s.zones.find(z => z.id === d.target).delivered++;
           s.stats.delivered++;
@@ -350,17 +380,20 @@
       }
     });
     s.stats.maxHeld = Math.max(s.stats.maxHeld, held);
-    sense(s.drones);
     s.finished = s.stats.delivered === s.drones.length;
+    if (s.tasks) relay.launch(s, DIAMETER);
+    sense(s.drones);
   }
 
-  function create({ count = 36, scenario = 'balanced', adaptive, mode, densityOverride = null } = {}) {
+  function create({ count = 36, scenario = 'balanced', adaptive, mode,
+    densityOverride = null, autoFail = true } = {}) {
     if (!Number.isInteger(count) || count < 1 || count > 100) {
       throw new RangeError('count must be an integer from 1 to 100');
     }
-    if (!['balanced', 'urgent', 'corridor', 'braking'].includes(scenario)) {
+    if (!['balanced', 'urgent', 'corridor', 'braking', 'relay'].includes(scenario)) {
       throw new RangeError('Unknown scenario');
     }
+    if (typeof autoFail !== 'boolean') throw new TypeError('autoFail must be a boolean');
     // Explicit legacy adaptive flags reproduce the v0.1 experiments.
     if (adaptive !== undefined) {
       if (typeof adaptive !== 'boolean') throw new TypeError('adaptive must be a boolean');
@@ -375,7 +408,10 @@
     const zones = ZONES.map(z => ({ ...z }));
     const pitch = Math.min(32, 208 / Math.sqrt(count));
     const start = lattice(HIVE, count, pitch, 1);
-    const frames = routes(start, zones, scenario);
+    const plan = scenario === 'relay' ? relay.plan(start, requests(count, zones, false).flat()) : null;
+    const frames = plan
+      ? [{ time:0, points:start }, { time:22, points:plan.goals }]
+      : routes(start, zones, scenario);
     const slots = frames[frames.length - 1].points;
     const drones = start.map((p, i) => ({
       id: i + 1, ...p, vx: 0, vy: 0, slot: slots[i], target: slots[i].target,
@@ -406,6 +442,14 @@
         }
       },
     };
+    if (plan) {
+      relay.attach(s, plan.tasks, autoFail);
+      s.fail = id => {
+        if (!relay.fail(s, id)) return false;
+        sense(s.drones);
+        return true;
+      };
+    }
     return s;
   }
 

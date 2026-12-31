@@ -157,7 +157,75 @@ function flightMap(canvas, controls) {
     }
   }
 
+  const assigned = '#57f1d4';
+
+  function relayRoutes(s) {
+    ctx.save();
+    // A pod belongs to a task. Its marker stays on its pad when the original
+    // courier leaves to pick up a different pod.
+    for (const t of s.tasks) {
+      if (t.status === 'delivered') {
+        const { x, y } = t.slot;
+        ctx.fillStyle = dark;
+        ctx.fillRect(x-5,y-5,10,10);
+        ctx.strokeStyle = colors[t.target];
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x-5,y-5,10,10);
+        if (t.transfers) disk(x,y,8,null,assigned,1.5);
+      }
+      if (!t.transfers || t.status === 'delivered' || t.owner === null || !controls.routes.checked) continue;
+      const d = s.drones[t.owner-1];
+      // Show an active leg or the next pickup in a waiting robot's queue.
+      // While it finishes its current delivery the return route starts there.
+      if (t.status === 'queued' && (d.queue[0] !== t.id || d.leg === 'pickup')) continue;
+      const start = t.status === 'queued' && d.taskId !== null ? d.slot : d;
+      ctx.setLineDash([7,6]);
+      line([start,t.pickup || t.slot], assigned + (t.status === 'queued' ? '99' : 'ef'), 2.5);
+      ctx.setLineDash([]);
+      if (t.pickup) {
+        ctx.setLineDash([2,7]);
+        line([t.pickup, t.slot], '#ffa265bb', 2);
+        ctx.setLineDash([]);
+      }
+      disk(t.slot.x,t.slot.y,10,null,assigned,1.8);
+    }
+    ctx.restore();
+  }
+
+  function relayMarkers(s, selectedId) {
+    ctx.save();
+    for (const t of s.tasks) {
+      if (!t.pickup) continue;
+      ctx.save();
+      ctx.translate(t.pickup.x,t.pickup.y);
+      ctx.rotate(Math.PI/4);
+      ctx.fillStyle = '#ffa26533';
+      ctx.strokeStyle = warning;
+      ctx.lineWidth = 2.5;
+      ctx.fillRect(-11,-11,22,22);
+      ctx.strokeRect(-11,-11,22,22);
+      ctx.restore();
+    }
+    for (const d of s.drones) {
+      const { x, y } = d;
+      if (d.state === 'failed') {
+        disk(x,y,8,dark);
+        line([{x:x-5,y:y-5},{x:x+5,y:y+5}],'#ff777d',3.4);
+        line([{x:x-5,y:y+5},{x:x+5,y:y-5}],'#ff777d',3.4);
+      } else if (d.queue.length || (d.taskId && s.tasks[d.taskId-1].transfers)) {
+        disk(x,y,15,'#57f1d41a',dark,5);
+        disk(x,y,15,null,assigned,2.8);
+      }
+      if (d.id === selectedId) {
+        disk(x,y,20,null,dark,5);
+        disk(x,y,20,null,'white',2);
+      }
+    }
+    ctx.restore();
+  }
+
   function drawUnit(s, d) {
+    if (s.tasks && (d.state === 'failed' || d.state === 'done')) return;
     ctx.save();
     const {x,y,state} = d;
     const tint = controls.density.checked ? spectrum[Math.round(20*d.density)] : gold;
@@ -201,7 +269,7 @@ function flightMap(canvas, controls) {
     ctx.restore();
   }
 
-  function draw(s) {
+  function draw(s, selectedId) {
     mobile = canvas.getBoundingClientRect().width < 650;
     if (s !== currentRun || s.time < sampled) {
       currentRun = s;
@@ -214,6 +282,7 @@ function flightMap(canvas, controls) {
     if (controls.routes.checked) s.zones.forEach(z => drawRoutes(s,z));
     drawHive(s);
     s.zones.forEach(drawZone);
+    if (s.tasks) relayRoutes(s);
     if (s.time - sampled >= .08) {
       for (const d of s.drones) {
         const history = trails.get(d.id);
@@ -223,6 +292,7 @@ function flightMap(canvas, controls) {
       sampled = s.time;
     }
     for (const d of s.drones) drawUnit(s,d);
+    if (s.tasks) relayMarkers(s, selectedId);
     const stop = s.disruption;
     if (stop && s.time >= stop.start && s.time < stop.end) {
       const d = s.drones.find(d => d.id === stop.id);
@@ -236,7 +306,7 @@ function flightMap(canvas, controls) {
     if (focused) {
       const d = s.drones.find(d => d.id === focused);
       if (d) {
-        if (d.state !== 'done') {
+        if (d.state === 'flight' || d.state === 'drop') {
           ctx.setLineDash([4,4]);
           disk(d.x,d.y,HiveEngine.SENSE,'#ffffff09','#e4f5ffcc',1.5);
           ctx.setLineDash([]);
@@ -251,10 +321,18 @@ function flightMap(canvas, controls) {
     const ratio = Math.min(rect.width/1000, rect.height/600);
     const x = (e.clientX - rect.left - rect.width/2)/ratio + 500;
     const y = (e.clientY - rect.top - rect.height/2)/ratio + 300;
-    let nearest = null, best = 15;
+    let nearest = null, best = mobile ? 23 : 15;
+    let selectable = false;
     for (const d of s.drones) {
       const dist = Math.hypot(d.x-x, d.y-y);
-      if (dist < best) { nearest = d; best = dist; }
+      const live = d.state === 'flight' || d.state === 'drop' || Boolean(d.queue?.length);
+      // A receiver may be right over a failed robot. Keep it selectable.
+      if (dist < best || (dist < 8 && best < 8 && live && !selectable)) {
+        if (s.tasks && !live && selectable && best < 8) continue;
+        nearest = d;
+        best = dist;
+        selectable = live;
+      }
     }
     focused = nearest?.id || null;
     return nearest;

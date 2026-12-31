@@ -7,6 +7,8 @@
   <title>HiveFlow · Afet yardım simülasyonu</title>
   <link rel="icon" href="assets/HiveFlow.svg">
   <link rel="stylesheet" href="src/style.css">
+  <script defer src="src/auction.js"></script>
+  <script defer src="src/relay.js"></script>
   <script defer src="src/engine.js"></script>
   <script defer src="src/atlas.js"></script>
   <script defer src="src/map.js"></script>
@@ -29,11 +31,13 @@
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 21 6C21 14 19 19 12 22 5 19 3 14 3 6Z M8 12 11 15 16 9"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9 12 15 18 9"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7V12L15 14"/></symbol>
+    <symbol id="i-transfer" viewBox="0 0 24 24"><path d="M3 7H20L16 3M21 17H4L8 21M16 11 20 7M8 13 4 17"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2V12M6.5 5A9 9 0 1 0 17.5 5"/></symbol>
   </svg>
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v0.2.0</span>
+      <span class="version">v0.3.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -66,10 +70,23 @@
           <div class="legend">
             <span id="colorKey">Seyrek <i class="spectrum"></i> Yoğun</span>
             <span id="unitKey" hidden><b>✦</b> HiveWing</span>
-            <span><i class="pod"></i> HivePod</span>
-            <span><i class="waiting"></i> Bekleyen</span>
+            <span class="classic"><i class="pod"></i> HivePod</span>
+            <span class="classic"><i class="waiting"></i> Bekleyen</span>
+            <span class="relayKey"><i class="cache"></i> Kapsül</span>
+            <span class="relayKey"><i class="successor"></i> Devralan</span>
           </div>
           <div id="tooltip" hidden><strong id="tipName"></strong><div id="tipDetails"></div><div id="tipStops"></div></div>
+        </div>
+        <div id="relayLog" hidden>
+          <div id="relayUpdate" role="status" aria-atomic="true">
+            <svg aria-hidden="true"><use href="#i-transfer"/></svg>
+            <div><strong id="eventTitle"></strong><span id="eventDetail"></span></div>
+          </div>
+          <div class="relayStats">
+            <div>Devre dışı<b id="failed">0</b></div>
+            <div title="Bir görev birden fazla kez el değiştirebilir">Devir<b id="handovers">0</b></div>
+            <div title="Devralındıktan sonra teslim edilen kapsüller">Kurtarılan<b id="recovered">0</b></div>
+          </div>
         </div>
         <div class="telemetry">
           <span title="Uçuş ve iniş durumundaki robotların yakın çevrelerindeki yoğunluk puanlarının ortalaması">Ort. yoğunluk <b id="neighbors">—</b></span>
@@ -89,18 +106,28 @@
         <h2>Görev planı</h2>
         <label class="field" for="scenario">Senaryo</label>
         <div class="select"><select id="scenario" aria-describedby="summary">
+          <option value="relay" selected>Görev devri</option>
           <option value="balanced">Dengeli dağıtım</option>
           <option value="urgent">A bölgesi öncelikli</option>
           <option value="corridor">Dar geçit</option>
-          <option value="braking" selected>Ani yavaşlama</option>
+          <option value="braking">Ani yavaşlama</option>
         </select><svg><use href="#i-chevron"/></svg></div>
         <p id="summary"></p>
+        <div id="faultControls" hidden>
+          <label class="auto"><input id="autoFail" type="checkbox" checked>8. saniyede otomatik arıza</label>
+          <div class="faultLine">
+            <label for="failTarget" class="sr-only">Devre dışı bırakılacak robot</label>
+            <div class="select"><select id="failTarget" aria-describedby="faultHint"></select><svg><use href="#i-chevron"/></svg></div>
+            <button id="fail"><svg aria-hidden="true"><use href="#i-power"/></svg>Devre dışı bırak</button>
+          </div>
+          <p id="faultHint">Haritadan veya listeden bir robot seç.</p>
+        </div>
         <div class="field" id="size">Robot sayısı</div>
         <div class="counts" role="group" aria-labelledby="size">
           <button data-count="12" aria-pressed="false">12</button>
-          <button data-count="36" aria-pressed="false">36</button>
+          <button data-count="36" aria-pressed="true">36</button>
           <button data-count="64" aria-pressed="false">64</button>
-          <button data-count="100" aria-pressed="true">100</button>
+          <button data-count="100" aria-pressed="false">100</button>
         </div>
         <div class="field" id="model">Yaklaşma tepkisi</div>
         <div class="counts responses" role="group" aria-labelledby="model" aria-describedby="reaction">
@@ -113,9 +140,9 @@
         <div id="zones"></div>
       </aside>
       <section class="metrics panel" aria-label="Simülasyon verileri">
-        <div><svg><use href="#i-flight"/></svg><span>Taşıyıcı</span><strong id="flying">100</strong></div>
+        <div><svg><use href="#i-flight"/></svg><span>Uçuşta</span><strong id="flying">36</strong></div>
         <div><svg><use href="#i-save"/></svg><span>İnişte</span><strong id="dropping">0</strong></div>
-        <div><svg><use href="#i-hex"/></svg><span>Teslim</span><strong><span id="landed">0</span><small id="outof"> / 100</small></strong></div>
+        <div><svg><use href="#i-hex"/></svg><span>Teslim</span><strong><span id="landed">0</span><small id="outof"> / 36</small></strong></div>
         <div><svg><use href="#i-distance"/></svg><span>En az aralık</span><strong><span id="distance">32</span><small> br</small></strong></div>
         <div title="Son denetimin durdurduğu robot adımı sayısı"><svg><use href="#i-pause"/></svg><span>Müdahale</span><strong id="holds">0</strong></div>
         <div><svg><use href="#i-shield"/></svg><span>Temas</span><strong id="contacts">0</strong></div>
@@ -125,6 +152,24 @@
     <p class="sr-only" id="announce" aria-live="polite"></p>
     <noscript>Simülasyonu çalıştırmak için JavaScript’i etkinleştir.</noscript>
   </main>
+  <dialog id="ledger" aria-labelledby="ledgerTitle">
+    <article>
+      <form method="dialog">
+        <h2 id="ledgerTitle">Görevler ve devirler</h2>
+        <button aria-label="Kapat" title="Kapat"><svg><use href="#i-close"/></svg></button>
+      </form>
+      <p id="ledgerStats"></p>
+      <h3>Devir geçmişi</h3>
+      <p id="emptyLog">Henüz arıza yok. Haritadan bir robot seçip devre dışı bırakabilirsin.</p>
+      <ol id="history" aria-label="En yeni olay en üstte"></ol>
+      <h3>Kapsül görevleri</h3>
+      <p>Görevler bölge ve numarayla gösterilir. Teklif sütunu ilk dağıtımda göreve gelen teklif sayısını verir.</p>
+      <table>
+        <thead><tr><th scope="col">Görev</th><th scope="col">Teklif</th><th scope="col">İlk robot</th><th scope="col">Son robot</th><th scope="col">Durum</th></tr></thead>
+        <tbody id="assignments"></tbody>
+      </table>
+    </article>
+  </dialog>
   <dialog id="results" aria-labelledby="resultsTitle">
     <article>
       <form method="dialog"><button aria-label="Kapat" title="Kapat"><svg><use href="#i-close"/></svg></button></form>
@@ -141,7 +186,11 @@
       <h2 id="guideTitle">Kovan modeli nasıl çalışıyor?</h2>
       <p>Her HiveWing bir HivePod taşır. Bir kapsül ancak iniş süresi dolduğunda teslim edilmiş sayılır. Harita ve talepler kurgusaldır.</p>
       <h3>01 &nbsp; Görev paylaşımı</h3>
-      <p>Arıların verimli kaynaklara daha çok toplayıcı çekmesinden esinlendik. Başlangıçta bölgeler ihtiyaç, öncelik ve uzaklığa göre araç çeker. Planlayıcı her kapsüle benzersiz bir yer ayırır, sonra rotaları kısaltmak için eşleşmeleri gözden geçirir.</p>
+      <p><b>Görev devri</b> senaryosunda her robot yakındaki bir teslim noktasına teklif verir. Aynı noktayı isteyen robotlardan biri görevi alır, diğerleri bir sonraki tercihe geçer. Robotlar yollarını kısaltmak için görevlerini takas edebilir. Her kapsül için tek bir teslim yeri vardır.</p>
+      <p>Bir robot devre dışı kalırsa sağlıklı robotlar kalan işlerini ve kapsüle uzaklıklarını hesaba katarak teklif verir. En düşük maliyetli teklifi veren robot önce mevcut işini bitirir, sonra kalan kapsülü bulunduğu yerden alıp asıl hedefine götürür. Bu robot da arızalanırsa görevleri tekrar paylaşılır. Sağlıklı robot kalmazsa açık görevler eksik görünür.</p>
+      <p>Görev anında devredilir. Kurtarma uçuşları, ilk teslimat dalgası bittikten sonra başlar. Her uçuş için rota ayrılır. Rotaları kesişen robotlar sırayla uçar.</p>
+      <p>Haritada kırmızı çarpı arızayı, turuncu elmas alınmayı bekleyen kapsülü, turkuaz halka devralan robotu gösterir. <b>Görevler</b> ekranında ilk dağıtımı ve devir geçmişini inceleyebilirsin.</p>
+      <p>Diğer senaryolarda planlayıcı görevleri başlangıçta bölge ihtiyacına ve önceliğine göre dağıtır.</p>
       <h3>02 &nbsp; Yaklaşan komşular</h3>
       <p>Öndeki arının görüntüsü hızla büyüyorsa aradaki mesafe hızla kapanıyor olabilir. Model, konumlardan ve hızlardan bu büyümeyi tahmin eder. Yakın geçiş öngören robotlar yavaşlar veya yana açılır.</p>
       <p>Her robot 55 birimlik yarıçap içindeki komşularını sayar. Yakın komşular yoğunluk puanına daha fazla katkı yapar. Puan %100’e yaklaştıkça robotun rengi maviden sarıya döner. Bir robotun algı alanını ve bekleme sayısını görmek için üzerine gel veya dokun.</p>
@@ -149,7 +198,7 @@
       <h3>03 &nbsp; Ayrı bir son kontrol</h3>
       <p>Her adımda iki merkezin birbirine en çok ne kadar yaklaşacağı kontrol edilir. 12 birimlik temas sınırına fazla yaklaşacak hareketler bekletilir. Kırmızı halkalar bu robotları gösterir. Öndeki robotun senaryo gereği durması ayrı bir olaydır. Yaklaşma tepkisini kapatsan da son kontrol çalışır.</p>
       <h3>Kendin dene</h3>
-      <p>“Ani yavaşlama” senaryosunda “Karşılaştır” düğmesine bas. Önce 100, sonra 36 robotla üç modelin bekleme sayılarını ve teslimat sürelerini karşılaştır. Sonuçlar gerçek uçuş güvenliğini göstermez.</p>
+      <p>“Görev devri” senaryosunda “Başlat” düğmesine bas. Sekizinci saniyede görevi devralan robotu haritadan seçip devre dışı bırak. İki görevin nasıl paylaşıldığını “Görevler” ekranında izle. Diğer senaryolarda “Karşılaştır” ile üç yaklaşma tepkisini sınayabilirsin. Sonuçlar gerçek uçuş güvenliğini göstermez.</p>
       <div class="sources"><a href="https://pubmed.ncbi.nlm.nih.gov/41953967/" target="_blank" rel="noreferrer">Kovan trafiği ↗</a><a href="https://pubmed.ncbi.nlm.nih.gov/38531412/" target="_blank" rel="noreferrer">Yaklaşma davranışı ↗</a><a href="https://doi.org/10.1007/BF00175101" target="_blank" rel="noreferrer">Görev paylaşımı ↗</a></div>
     </article>
   </dialog>

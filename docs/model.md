@@ -1,5 +1,7 @@
 # HiveFlow 0.2 modelinin sınırları ve ölçüm yöntemi
 
+Bu sayfa 0.2 ile gelen dört karşılaştırma senaryosunu anlatır. 0.3’teki yeni [görev devri senaryosu](gorev-devri.md) ilk atamayı tekliflerle yapar. Devralma uçuşları için ayrıca rota ayırır.
+
 ## Görev ataması
 
 Operatör bir senaryo seçer. Yazılım bölge kotalarını en büyük kalan yöntemiyle tamsayıya çevirir. Böylece toplam talep, filodaki araç sayısına eşittir. Örneğin A öncelikli, 36 robotlu koşuda kotalar 22, 7 ve 7 olur. Başlangıç noktaları ve teslim yuvaları altıgen komşuluk oluşturacak şekilde dizilir.
