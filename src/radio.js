@@ -34,7 +34,12 @@
       for (const d of remaining) {
         let parent = null, best = Infinity;
         for (const p of frontier) {
-          const distance = Math.hypot(d.x - p.x, d.y - p.y);
+          const dx = d.x-p.x, dy = d.y-p.y;
+          // A smaller component bound cannot exclude a nearer relay or
+          // an exact tie. Keep the original metric at the range boundary.
+          const bound = Math.min(range,best);
+          if (Math.abs(dx) > bound || Math.abs(dy) > bound) continue;
+          const distance = Math.hypot(dx,dy);
           if (distance > range) continue;
           if (distance < best || (distance === best && p.id < parent.id)) {
             parent = p;

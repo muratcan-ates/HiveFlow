@@ -6,6 +6,7 @@
   const network = node ? require('./network.js') : globalThis.HiveNetwork;
   const relay = node ? require('./relay.js') : globalThis.HiveRelay;
   const auction = node ? require('./auction.js') : globalThis.HiveAuction;
+  const operation = node ? require('./operation.js') : globalThis.HiveOperation;
   const distance = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
   const standby = d => d.role === 'carrier' && d.state === 'done' && !d.target && !d.queue.length;
   const position = ({x,y}) => ({x,y});
@@ -62,7 +63,7 @@
     if (delta <= 0) return;
     for (let i = z.demand; i < packet.total; i++) {
       s.tasks.push({ id:s.tasks.length+1, target:z.id, zoneIndex:record.index,
-        slot:record.slots[i], status:'waiting', wave:null, owner:null, originalOwner:null,
+        slot:s.operation ? null : record.slots[i], status:'waiting', wave:null, owner:null, originalOwner:null,
         bids:0, pickup:null, transfers:0, reportedAt:s.time });
     }
     z.announcedAt ??= s.time;
@@ -137,27 +138,44 @@
     return selected;
   }
 
-  function launchWave(s,frames) {
+  function launchWave(s,frames,records) {
     const info = s.discovery;
     const available = s.drones.filter(d => standby(d) && d.hops != null);
+    if (!available.length) return false;
+    if (s.operation) {
+      // Balance usage and keep proposals deterministic for equal loads.
+      available.sort((a,b) => a.sorties-b.sorties || b.battery-a.battery || a.id-b.id);
+    }
     const selected = recruit(s,Math.min(info.waveSize,available.length));
     if (!selected.length) return false;
     // Nearby pads in the same cohort have fewer crossings. Existing peer
     // auctions and the final swept-distance guard still apply within a wave.
     const crew = available.slice(0,selected.length);
+    if (s.operation) {
+      // Destinations are reusable pads. A new group may visit them only
+      // after the previous one has cleared the flight plane.
+      const counts = s.zones.map(() => 0);
+      for (const t of selected) t.slot = records[t.zoneIndex].slots[counts[t.zoneIndex]++];
+    }
     const offers = auction.allocate(crew, selected.map(t => ({ id:t.id, ...t.slot })));
     const allocations = { A:0, B:0, C:0 };
     const origins = s.drones.map(position);
     const goals = origins.slice();
-    const wave = ++info.wave;
+    const wave = info.wave+1;
+    const status = s.operation ? 'loading' : 'flight';
     for (const {robotId,taskId,bids} of offers) {
       const d = s.drones[robotId-1], task = s.tasks[taskId-1];
-      Object.assign(task, { wave, owner:d.id, originalOwner:d.id, bids, status:'flight' });
-      Object.assign(d, { state:'flight', slot:task.slot, taskId, target:task.target,
-        leg:'deliver', progress:0, vx:0, vy:0 });
+      Object.assign(task, { wave, owner:d.id, originalOwner:d.id, bids, status });
+      Object.assign(d, { state:status, slot:task.slot, taskId, target:task.target,
+        leg:s.operation ? null : 'deliver', progress:0, vx:0, vy:0 });
       goals[d.id-1] = task.slot;
       allocations[task.target]++;
     }
+    if (s.operation) {
+      operation.load(s,selected.length);
+      return true;
+    }
+    info.wave = wave;
     frames[0] = { time:s.time, points:origins };
     frames[1] = { time:s.time+22, points:goals };
     event(s,'wave',{ wave, amount:selected.length, allocations });
@@ -184,8 +202,10 @@
     if (!['dance','roundRobin'].includes(policy)) throw new RangeError('Unknown recruitment policy');
     if (typeof autoSurge !== 'boolean') throw new TypeError('autoSurge must be a boolean');
     const carriers = s.drones.length-3;
-    const base = Math.max(3, Math.floor(2*carriers/3));
-    let planned = autoSurge ? Math.max(1,Math.floor(carriers/8)) : 0;
+    const hub = s.operation;
+    const surge = hub ? Math.floor(hub.target/10) : Math.max(1,Math.floor(carriers/8));
+    let planned = autoSurge ? surge : 0;
+    const base = hub ? hub.target-planned : Math.max(3, Math.floor(2*carriers/3));
     let total = base;
     let idleSince = null;
     const info = s.discovery = { radius:80, scoutCount:3, wave:0, waveSize:Math.ceil(carriers/2),
@@ -211,12 +231,13 @@
       const record = records[s.zones.findIndex(z => z.id === target)];
       record.total += amount;
       if (reason === 'automatic') record.priority = 4;
+      if (hub && reason === 'manual') hub.target += amount;
       total += amount;
       idleSince = null;
       event(s,'surge',{ target, amount, reason });
     }
     s.canAddNeed = (target,amount=2) => !s.finished && s.zones.some(z => z.id === target) &&
-      Number.isInteger(amount) && amount > 0 && total+amount+planned <= MAX_NEEDS;
+      Number.isInteger(amount) && amount > 0 && total+amount+planned <= (hub ? 1200 : MAX_NEEDS);
     s.addNeed = (target,amount=2) => {
       if (!s.canAddNeed(target,amount)) return false;
       add(target,amount,'manual');
@@ -246,6 +267,7 @@
       event(s,'stranded',{reason});
     }
 
+    let latestEvent = -1;
     function update(frames,diameter) {
       if (s.finished) return;
       if (planned && s.time >= SURGE_AT) {
@@ -254,28 +276,37 @@
       }
       checkPaths();
       for (const record of records) observe(s,s.zones[record.index],record);
-      refreshTotals(s);
-      if (s.time >= 300) return stop('timeout');
-      const busy = s.drones.some(d => d.state === 'flight' || d.state === 'drop' || d.state === 'scouting');
+      // A long mission can have 1,200 tasks. Only rescan the ledger on
+      // transitions, including the per-drop records of continuous service.
+      if (!hub || latestEvent !== s.events.length) {
+        refreshTotals(s);
+        latestEvent = s.events.length;
+      }
+      if (s.time >= (hub ? 120000 : 300)) return stop('timeout');
+      const busy = hub ? operation.busy(s) :
+        s.drones.some(d => d.state === 'flight' || d.state === 'drop' || d.state === 'scouting');
       if (busy) {
         idleSince = null;
         return;
       }
+      const servicing = hub && (hub.docks.length || hub.queue.length);
       if (!planned && total === s.stats.delivered) {
+        if (servicing) return;
         s.finished = true;
         return;
       }
+      if (hub && operation.recover(s,diameter)) return;
       if (replaceScout(s)) {
         refreshTotals(s);
         return;
       }
       if (s.time < FIRST_WAVE) return;
-      if (s.zones.some(z => z.waiting) && launchWave(s,frames)) {
+      if (s.zones.some(z => z.waiting) && launchWave(s,frames,records)) {
         refreshTotals(s);
         return;
       }
-      relay.launch(s,diameter);
-      if (s.drones.some(d => d.taskId !== null || d.queue.length) ||
+      if (!hub) relay.launch(s,diameter);
+      if (servicing || s.drones.some(d => d.taskId !== null || d.queue.length) ||
           planned || records.some(r => r.packet)) {
         idleSince = null;
         return;

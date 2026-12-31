@@ -8,16 +8,20 @@
     if (node.textContent !== String(value)) node.textContent = value;
   };
   const decimal = value => value.toFixed(2).replace('.', ',');
-  const clock = value => [Math.floor(value / 60), Math.floor(value % 60)]
+  const clock = value => [...(value >= 3600 ? [Math.floor(value / 3600)] : []),
+    Math.floor(value / 60) % 60, Math.floor(value % 60)]
     .map(n => String(n).padStart(2, '0')).join(':');
   const unit = id => id == null ? '—' : 'HF-' + String(id).padStart(3,'0');
   const taskLabel = t => t.target + '·' + t.id;
   const totalTasks = () => s.discovery ? s.tasks.length : count;
+  const objective = () => s.operation?.target ?? totalTasks();
+  const waitingTasks = () => s.zones.reduce((n,z) => n + z.waiting,0);
   const scoutRole = d => d.role === 'scout' ? 'Keşif' : 'Taşıyıcı';
   const policyName = () => $('policy').selectedOptions[0].textContent;
   const zoneTypes = { A: 'Sağlık malzemesi', B: 'İçme suyu', C: 'Gıda paketi' };
   const accents = { A: 'mint', B: 'blue', C: 'purple' };
   const descriptions = {
+    continuous: 'Taşıyıcılar teslimattan sonra kovana dönüp şarj olur ve yeni kapsülle yola çıkar.',
     discovery: 'Keşif robotları ihtiyacı ölçer. Taşıyıcılar kovana ulaşan raporlara göre yola çıkar.',
     recharge: 'Robotlar kovanda şarj olup yeniden görev alabilir. Şarj sürecini haritanın altında izleyebilirsin.',
     network: 'Yeni görevler için bağlı robotların kalan pili ve teklif süresi dikkate alınır.',
@@ -36,6 +40,7 @@
   const map = flightMap($('map'), layers);
   const theatre = document.querySelector('.theatre');
   let s, speed = 1, playing = false, previous = 0, frame = 0;
+  let fastForward = false, lastPaint = 0;
   let count = Number(document.querySelector('[data-count][aria-pressed=true]').dataset.count);
   let samples, sampledSecond, sampledEvents, tooltipId;
   let selectedId = null, selectable = '', initialBids;
@@ -56,15 +61,20 @@
     const mode = document.querySelector('[data-response][aria-pressed=true]').dataset.response;
     const scenario = $('scenario').value;
     const options = { count, scenario, mode };
-    const network = scenario === 'network' || scenario === 'recharge' || scenario === 'discovery';
+    const discovery = scenario === 'discovery' || scenario === 'continuous';
+    const network = scenario === 'network' || scenario === 'recharge' || discovery;
     if (scenario === 'relay' || network) options.autoFail = $('autoFail').checked;
     if (network) {
       options.autoOutage = $('autoBlackout').checked;
       options.power = $('battery').value;
     }
-    if (scenario === 'discovery') {
+    if (discovery) {
       options.policy = $('policy').value;
       options.autoSurge = $('autoSurge').checked;
+    }
+    if (scenario === 'continuous') {
+      options.target = Number($('target').value);
+      options.ports = Number($('ports').value);
     }
     return options;
   }
@@ -74,7 +84,14 @@
     const status = { incomplete:'Eksik teslim', done:'Tamamlandı', running:s.charging || s.discovery ? 'Çalışıyor' : 'Uçuşta', paused:'Duraklatıldı', ready:'Hazır' };
     const action = { incomplete:'Tekrar', done:'Tekrar', running:'Duraklat', paused:'Devam', ready:'Başlat' };
     $('status').dataset.mode = mode;
-    text('status',status[mode]);
+    text('status',playing && fastForward ? 'Hızlandırıldı' : status[mode]);
+    $('toEnd').disabled = s.finished;
+    $('toEnd').setAttribute('aria-pressed',String(fastForward));
+    $('toEnd').querySelector('span').textContent = fastForward ? 'Hıza dön' : 'Sonuca git';
+    $('toEnd').title = fastForward ? 'Seçtiğin oynatma hızına dön' : 'En yüksek hızda bitir. Duraklat ile istediğin an durdurabilirsin.';
+    for (const button of $$('[data-speed]')) {
+      button.setAttribute('aria-pressed',String(!fastForward && Number(button.dataset.speed) === speed));
+    }
     $('play').querySelector('use').setAttribute('href',playing ? '#i-pause' : '#i-play');
     $('play').querySelector('span').textContent = action[mode];
   }
@@ -92,6 +109,7 @@
   }
 
   function taskState(t) {
+    if (t.status === 'loading') return 'Yükleniyor';
     if (t.status === 'waiting') return s.finished ? 'Sahipsiz' : 'Atama bekliyor';
     if (t.status === 'open' && s.net && !s.finished) return 'Teklif bekliyor';
     if (t.status === 'flight') return t.pickup ? 'Almaya gidiyor' : 'Yolda';
@@ -120,6 +138,10 @@
           ' br · Sinyal ' + decimal(e.signal) : '')];
       case 'wave': return [e.wave + '. dalga yola çıktı',
         e.amount + ' taşıyıcı · A ' + e.allocations.A + ' · B ' + e.allocations.B + ' · C ' + e.allocations.C];
+      case 'loading': return [e.wave + '. dalga hazırlanıyor', e.amount + ' kapsül yükleniyor · 2 sn'];
+      case 'sortie': return [robot + (e.recovery ? ' kurtarma uçuşunda' : e.reload ? ' yeni yükle kalktı' : ' kalktı'), task];
+      case 'home': return [robot + ' kovana ulaştı', power];
+      case 'delivered': return [robot + ' teslim etti', task];
       case 'replacement': return [robot + ' keşfi devraldı',
         unit(e.from) + ' yerine · ' + e.target + ' bölgesi'];
       case 'surge': return [e.target + ' bölgesinde ihtiyaç arttı',
@@ -133,7 +155,8 @@
       }
       case 'returning': return [robot + ' kovana dönüyor', 'Kalkış pili ' + pct(e.battery)];
       case 'waiting': return [robot + ' şarj sırasına girdi', power];
-      case 'charging': return [robot + ' şarja başladı', 'Başlangıç ' + pct(e.battery) + ' · Saniyede +' + s.charging.rate + ' puan'];
+      case 'charging': return [robot + ' şarja başladı', 'Başlangıç ' + pct(e.battery) + ' · ' +
+        (s.operation ? decimal(e.wait) + ' sn bekleme' : 'Saniyede +' + s.charging.rate + ' puan')];
       case 'charged': return [robot + ' şarj oldu', power + ' · Göreve hazır'];
       case 'rejoined': return [robot + ' yeniden uçuşta', task + ' · Kalkış pili ' + pct(e.battery)];
       case 'outage': return ['Ağ kesildi', 'Onaylı uçuşlar sürüyor'];
@@ -145,7 +168,8 @@
       case 'handover': return [e.from === e.robotId ? robot + ' görevini geri aldı' : unit(e.from) + ' → ' + robot,
         detailed && s.net ? task : task + ' · ' + e.bids + ' teklif'];
       case 'pickup': return [robot + ' kapsülü aldı', task];
-      case 'recovered': return [robot + ' teslim etti', task + ' · Kurtarıldı'];
+      case 'recovered': return s.operation ? [robot + ' kapsülü kurtardı', task] :
+        [robot + ' teslim etti', task + ' · Kurtarıldı'];
       case 'stranded': return [strandedTitle(e.reason), task];
     }
   }
@@ -172,7 +196,7 @@
       s.drones.every(d => d.state === 'failed' || d.muted);
     text('linkStatus', net.blackout ? 'Kesinti' : radiosOff ? 'Kapalı' : !net.connected ? 'Bağlantı yok' : 'Bağlı');
     text('avgBattery', mean == null ? '—' : pct(mean));
-    const pending = net.pending + (s.discovery ? s.tasks.filter(t => t.status === 'waiting').length : 0);
+    const pending = net.pending + (s.discovery ? waitingTasks() : 0);
     text('pending', pending);
     text('pendingLabel', s.stranded ? 'Sahipsiz' : s.discovery ? 'Atama bekleyen' : 'Teklif bekleyen');
     $('networkBar').classList.toggle('offline', net.blackout || !net.connected);
@@ -195,7 +219,29 @@
     text('wave',wave);
     for (const button of $$('[data-need]')) button.disabled = !s.canAddNeed(button.dataset.need,2);
     text('needHint',s.finished ? 'Yeni deneme için Tekrar düğmesine bas.' :
-      s.canAddNeed('A',2) ? '+2 ile o bölgeye iki kapsüllük ihtiyaç ekle.' : 'Bu koşuda ek ihtiyaç sınırına ulaşıldı.');
+      !s.canAddNeed('A',2) ? 'Bu koşuda ek ihtiyaç sınırına ulaşıldı.' :
+      s.operation ? '+2 ile bölge ihtiyacı ve hedef birlikte artar.' : '+2 ile o bölgeye iki kapsüllük ihtiyaç ekle.');
+  }
+
+  function operationState() {
+    let returning = 0, loading = 0;
+    for (const d of s.drones) {
+      if (d.state === 'returning') returning++;
+      if (d.state === 'loading') loading++;
+    }
+    return { returning, loading };
+  }
+
+  function refreshOperation() {
+    const { ports, docks, queue, cycles, reloads } = s.operation;
+    const { returning, loading } = operationState();
+    text('occupied',docks.length + '/' + ports);
+    text('onReturn',returning);
+    text('inQueue',queue.length);
+    text('loading',loading);
+    text('fullCharges',cycles);
+    text('reloads',reloads);
+    $('inQueue').classList.toggle('busy',queue.length > 0);
   }
 
   function discoveryState(d) {
@@ -219,7 +265,7 @@
   }
 
   const service = {
-    staged:'Dönüş bekliyor', returning:'Kovana dönüyor', waiting:'Şarj sırasında', charging:'Şarjda',
+    staged:'Dönüş bekliyor', returning:'Kovana dönüyor', waiting:'Şarj sırasında', charging:'Şarjda', loading:'Yüklemede',
   };
 
   function chargingState() {
@@ -276,25 +322,29 @@
     const radiosOff = s.net && refreshNetwork(selected);
     if (s.charging) refreshCharging(selected);
     if (s.discovery) refreshDiscovery();
+    if (s.operation) refreshOperation();
     const open = totalTasks() - s.stats.delivered;
     const hint = selected && s.net ? 'Pil ' + pct(selected.battery) + ' · ' + radioState(selected) :
       selected ? unit(selected.id) + (selected.target ? ' · ' + selected.target + ' bölgesi' : '') +
       (selected.queue.length ? ' · ' + selected.queue.length + ' görev sırada' : '') :
       s.finished ? 'Yeni deneme için Tekrar düğmesine bas.' : 'Haritadan veya listeden bir robot seç.';
-    const role = selected && (s.discovery ? scoutRole(selected) : service[selected.state]);
+    const role = selected && (s.discovery ? service[selected.state] || scoutRole(selected) : service[selected.state]);
     text('faultHint',role ? role + ' · ' + hint : hint);
     text('failed',s.stats.failed);
     text('handovers',s.stats.handovers);
     text('recovered',s.stats.recovered);
     const event = s.events.at(-1);
     let title, detail;
-    if (s.stranded) {
+    if (s.operation && !s.time && !s.stats.failed && (!event || ['waiting','charging'].includes(event.type))) {
+      title = s.operation.target + ' kapsül planlandı';
+      detail = s.discovery.scoutCount + ' keşif robotu · ' + s.operation.ports + ' şarj noktası';
+    } else if (s.stranded) {
       title = strandedTitle(s.endReason);
       detail = s.discovery ? (open ? open + ' açık görev · ' : '') +
         s.discovery.reported + '/' + s.zones.length + ' bölge bildirildi' : open + ' kapsül teslim edilemedi';
     } else if (s.finished) {
       title = s.stats.delivered + ' kapsül teslim edildi';
-      detail = decimal(s.time) + ' sn · Tüm görevler tamamlandı';
+      detail = decimal(s.time) + ' sn · ' + (s.operation ? s.operation.returns + ' dönüş' : 'Tüm görevler tamamlandı');
     } else if (s.net?.blackout) {
       title = event?.type === 'pending' && s.drones[event.robotId-1].state === 'failed'
         ? unit(event.robotId) + ' devre dışı' : 'Ağ kesildi';
@@ -307,9 +357,15 @@
     } else if (s.net?.idleSince != null) {
       title = 'Son teklifler bekleniyor';
       detail = 'Uçuşlar bitti · Ek süre 5 saniye';
+    } else if (s.operation && s.operation.target === s.stats.delivered) {
+      title = 'Teslimatlar tamamlandı';
+      detail = 'Son dönüşler ve şarj işlemleri sürüyor';
+    } else if (s.operation && event?.type === 'returning') {
+      title = 'Taşıyıcılar kovana dönüyor';
+      detail = s.operation.returns + ' dönüş tamamlandı · ' + s.stats.delivered + ' teslim';
     } else if (event) {
       [title, detail] = eventText(event);
-      const task = s.tasks.find(t => t.id === event.taskId);
+      const task = s.tasks[event.taskId-1];
       if (event.type === 'handover' && task) detail += ' · ' + taskState(task);
       if (event.type === 'pickup') detail += ' · Teslim yolunda';
       if (event.type === 'restored' && s.net?.pending) detail = s.net.pending + ' görev teklif bekliyor';
@@ -343,9 +399,9 @@
     text('contacts',s.stats.collisions);
     text('holds',s.stats.interventions);
     $('contacts').style.color = s.stats.collisions ? 'var(--amber)' : '';
-    const total = totalTasks();
-    const incomplete = s.discovery && (!s.finished || s.stranded);
-    // The denominator follows reports, never the number of robots or hidden needs.
+    const total = objective();
+    const incomplete = s.discovery && !s.operation && (!s.finished || s.stranded);
+    // Continuous scenarios show the planned target, discovery follows reports.
     text('outof',total ? ' / ' + total : ' / —');
     text('percent',!total || (s.stats.delivered === total && incomplete) ? '—' :
       '%' + Math.floor(100 * s.stats.delivered / total));
@@ -402,10 +458,17 @@
     if (s.discovery) {
       const { policy, autoSurge, scoutCount, reported, pending, wave } = s.discovery;
       row.push(policy, autoSurge ? 'evet' : 'hayır', scoutCount, count-stats.failed-scoutCount,
-        reported, pending, wave, totalTasks(), s.tasks.filter(t => t.status === 'waiting').length);
+        reported, pending, wave, totalTasks(), waitingTasks());
       for (const z of zones) {
         row.push(z.detected, z.demand, z.assigned, z.demand ? z.priority : '', z.demand ? decimal(z.signal) : '');
       }
+    }
+    if (s.operation) {
+      const op = s.operation;
+      const { returning, loading } = operationState();
+      row.push(op.target, op.ports, op.docks.length, op.queue.length, op.peakQueue,
+        op.started, decimal(op.waitTotal), decimal(op.maxWait), returning, op.returns, op.cycles,
+        loading, op.sorties, op.reloads, op.lastDelivery == null ? '' : decimal(op.lastDelivery));
     }
     return row;
   }
@@ -424,7 +487,7 @@
 
   function reset() {
     cancelAnimationFrame(frame);
-    playing = false;
+    fastForward = playing = false;
     s = HiveEngine.create(settings());
     const relay = Boolean(s.tasks);
     const network = Boolean(s.net);
@@ -432,9 +495,18 @@
     theatre.classList.toggle('network',network);
     theatre.classList.toggle('recharge',Boolean(s.charging));
     theatre.classList.toggle('discovery',Boolean(s.discovery));
+    theatre.classList.toggle('continuous',Boolean(s.operation));
+    for (const id of ['operationBar','operationControls','operationReport','eventControls','toEnd']) {
+      $(id).hidden = !s.operation;
+    }
+    for (const button of $$('[data-speed]')) {
+      const n = Number(button.dataset.speed);
+      button.hidden = s.operation ? n === .5 || n === 2 : n > 4;
+      if (button.hidden && n === speed) speed = 1;
+    }
     for (const id of ['scoutBar','discoveryControls','needHint','scoutReport']) $(id).hidden = !s.discovery;
-    text('zoneTitle',s.discovery ? 'Bildirilen ihtiyaçlar' : 'Yardım bölgeleri');
-    text('ledgerTitle',s.discovery ? 'Keşif ve görevler' : 'Görevler ve devirler');
+    text('zoneTitle',s.operation ? 'Hedefe ilerleme' : s.discovery ? 'Bildirilen ihtiyaçlar' : 'Yardım bölgeleri');
+    text('ledgerTitle',s.operation ? 'Operasyon raporu' : s.discovery ? 'Keşif ve görevler' : 'Görevler ve devirler');
     text('bidLabel',s.discovery ? 'Dalga' : 'Teklif');
     text('taskNote',s.discovery ? 'Her kapsül ayrı bir görevdir. Dalga, taşıyıcının kaçıncı grupta yola çıktığını gösterir. Bir dalgada en fazla ' +
       s.discovery.waveSize + ' taşıyıcı çıkar. Sonraki dalga, önceki grubun uçuşları bitince başlar.' :
@@ -444,7 +516,7 @@
       $(id).hidden = !network;
     }
     text('assignmentLabel',s.charging ? 'Yeni atama' : 'Devir');
-    text('historyTitle', s.discovery ? 'Keşif ve dağıtım geçmişi' :
+    text('historyTitle', s.operation ? 'Operasyon geçmişi' : s.discovery ? 'Keşif ve dağıtım geçmişi' :
       s.charging ? 'Şarj, ağ ve görev geçmişi' : network ? 'Ağ ve devir geçmişi' : 'Devir geçmişi');
     text('autoLabel', s.discovery ? 'Arıza 20. sn' : network ? 'Arıza 8. sn' : '8. saniyede otomatik arıza');
     $('relayLog').hidden = $('faultControls').hidden = !relay;
@@ -468,11 +540,22 @@
     // Avoid simulating a long background-tab interval in one frame.
     const elapsed = Math.max(0, Math.min((now - previous)/1000,.15));
     previous = now;
-    s.step(elapsed * speed);
-    if (Math.floor(s.time) !== sampledSecond || s.finished || (s.events && s.events.length !== sampledEvents)) record();
-    paint();
+    // Bound work to keep long runs interruptible on slower devices. Every
+    // event since the previous sample is exported, even at the highest speed.
+    let remaining = fastForward ? Infinity : elapsed * speed;
+    const deadline = performance.now() + (fastForward ? 24 : 12);
+    do {
+      const step = s.operation ? Math.min(.25,remaining) : remaining;
+      s.step(step);
+      remaining -= step;
+      if (Math.floor(s.time) !== sampledSecond || s.finished || (s.events && s.events.length !== sampledEvents)) record();
+    } while (remaining > 0 && !s.finished && performance.now() < deadline);
+    if (!fastForward || s.finished || now-lastPaint >= 90) {
+      paint();
+      lastPaint = now;
+    }
     if (s.finished) {
-      playing = false;
+      fastForward = playing = false;
       syncControls();
       text('announce',s.stranded ? 'Eksik teslim. ' + strandedTitle(s.endReason) + '.' :
         s.stats.delivered+' kapsül '+decimal(s.time)+' saniyede teslim edildi. Temas '+s.stats.collisions+'.');
@@ -482,6 +565,10 @@
   function togglePlay() {
     if (s.finished) reset();
     playing = !playing;
+    if (!playing && fastForward) {
+      fastForward = false;
+      paint();
+    }
     syncControls();
     if (playing) {
       previous = performance.now();
@@ -514,7 +601,17 @@
     }));
   }
   bindChoice('count', n => { count = Number(n); reset(); });
-  bindChoice('speed', n => { speed = Number(n); });
+  bindChoice('speed', n => {
+    speed = Number(n);
+    fastForward = false;
+    syncControls();
+  });
+  $('toEnd').addEventListener('click', () => {
+    if (!s.operation || s.finished) return;
+    fastForward = !fastForward;
+    if (!playing) togglePlay();
+    else syncControls();
+  });
   bindChoice('response', reset);
   $('scenario').addEventListener('change',() => {
     $('battery').value = $('scenario').value === 'recharge' ? 'limited' : 'mixed';
@@ -523,6 +620,8 @@
   $('autoFail').addEventListener('change',reset);
   $('autoBlackout').addEventListener('change',reset);
   $('battery').addEventListener('change',reset);
+  $('target').addEventListener('change',reset);
+  $('ports').addEventListener('change',reset);
   $('policy').addEventListener('change',reset);
   $('autoSurge').addEventListener('change',reset);
   for (const button of $$('[data-need]')) button.addEventListener('click', () => {
@@ -548,7 +647,7 @@
   $('fail').addEventListener('click', () => {
     if (!selectedId || !s.fail(selectedId)) return;
     if (s.finished) {
-      playing = false;
+      fastForward = playing = false;
       cancelAnimationFrame(frame);
     }
     record();
@@ -670,6 +769,17 @@
         return row;
       }));
     }
+    if (s.operation) {
+      const op = s.operation;
+      const average = op.started ? decimal(op.waitTotal / op.started) + ' sn' : '—';
+      text('portUsage',op.docks.length + ' / ' + op.ports);
+      text('peakQueue',op.peakQueue + ' robot');
+      text('maxWait',op.started ? decimal(op.maxWait) + ' sn' : '—');
+      text('operationSummary',op.queue.length + ' robot sırada · Şarj öncesi ortalama bekleme ' + average +
+        ' · ' + op.cycles + ' tam dolum · ' + op.sorties + ' kalkış · ' + op.reloads + ' yeni yük · ' +
+        op.returns + ' dönüş' + (op.lastDelivery == null ? '' : ' · Son teslim ' + decimal(op.lastDelivery) + ' sn') +
+        (s.finished && !s.stranded ? ' · Kovan hazır ' + decimal(s.time) + ' sn' : ''));
+    }
     $('networkReport').querySelector('details').open = false;
     $('robotRows').replaceChildren(...s.drones.map(d => {
       const row = document.createElement('tr');
@@ -684,13 +794,13 @@
       const jobs = [d.taskId,...d.queue].filter(id => id !== null);
       const labels = jobs.map(id => taskLabel(s.tasks[id - 1])).join(', ');
       const cell = row.insertCell();
-      cell.textContent = labels || service[d.state] || (s.discovery &&
+      cell.textContent = (d.state === 'loading' ? 'Yüklemede · ' : '') + (labels || service[d.state] || (s.discovery &&
         (discoveryState(d) || (d.state === 'done' && 'Teslim edildi'))) ||
-        (s.charging && d.state === 'done' ? (d.target ? 'Teslim edildi' : 'Göreve hazır') : '—');
+        (s.charging && d.state === 'done' ? (d.target ? 'Teslim edildi' : 'Göreve hazır') : '—'));
       if (d.role === 'scout' && d.state !== 'failed') cell.textContent = d.target + ' · ' + cell.textContent;
-      if (d.charges) {
+      if (d.charges || d.sorties) {
         const note = document.createElement('small');
-        note.textContent = d.charges + ' tam dolum';
+        note.textContent = d.charges + ' tam dolum' + (s.operation ? ' · ' + d.sorties + ' kalkış' : '');
         cell.append(note);
       }
       return row;
@@ -738,25 +848,30 @@
     details.append(summary,table);
     if (s.net) {
       const note = document.createElement('p');
-      note.textContent = 'Yol, kapsülü alana kadar gidilecek mesafedir. Pil tahmini teslimatı da içerir.';
+      note.textContent = 'Yol, kapsülü alana kadar gidilecek mesafedir. Pil tahmini ' +
+        (s.operation ? 'teslimatı ve kovana dönüşü içerir.' : 'teslimatı da içerir.');
       details.append(note);
     }
     return details;
   }
 
-  // The report is a snapshot, so opening it cannot race a moving assignment.
-  function openLedger() {
-    openDialog($('ledger'));
-    if (s.net) networkReport();
-    const action = s.charging ? 'yeniden atama' : 'devir';
-    text('ledgerStats',clock(s.time) + ' · ' + s.stats.delivered + '/' + (totalTasks() || '—') +
-      ' teslim · ' + s.stats.handovers + ' ' + action +
-      (s.discovery ? '' : ' · İlk dağıtımda ' + initialBids + ' teklif'));
-    text('emptyLog', s.discovery ? 'Keşif robotları ihtiyaçları tespit ettiğinde ilk raporlar burada görünecek.' :
+  // Long operations produce thousands of events. Page the snapshot in the
+  // dialog while leaving every event available in the CSV.
+  const hubEvents = new Set(['returning','home','waiting','charging','charged','loading']);
+  const eventLimit = 40, taskLimit = 100;
+  let eventRows, taskRows, eventOffset, taskOffset;
+  function historyPage(offset) {
+    eventOffset = offset;
+    const end = s.operation ? Math.min(offset + eventLimit,eventRows.length) : eventRows.length;
+    $('newer').disabled = !offset;
+    $('older').disabled = end === eventRows.length;
+    text('eventRange',end ? (offset+1) + '–' + end + ' / ' + eventRows.length : '0');
+    text('emptyLog',s.operation ? 'Bu grupta henüz olay yok.' :
+      s.discovery ? 'Keşif robotları ihtiyaçları tespit ettiğinde ilk raporlar burada görünecek.' :
       s.charging ? 'Henüz kayıt yok. Bir robot seçip pil kaybını veya kovana dönüşü deneyebilirsin.' :
       'Henüz arıza yok. Haritadan bir robot seçip devre dışı bırakabilirsin.');
-    $('emptyLog').hidden = s.events.length !== 0;
-    $('history').replaceChildren(...s.events.slice().reverse().map(e => {
+    $('emptyLog').hidden = eventRows.length !== 0;
+    $('history').replaceChildren(...eventRows.slice(offset,end).map(e => {
       const row = document.createElement('li');
       const stamp = document.createElement('span');
       stamp.textContent = decimal(e.time) + ' sn';
@@ -771,9 +886,27 @@
       if (e.offers?.length) row.append(shortlist(e));
       return row;
     }));
-    const sorted = s.tasks.slice().sort((a,b) => (b.status === 'open') - (a.status === 'open') ||
-      b.transfers - a.transfers || a.id - b.id);
-    $('assignments').replaceChildren(...sorted.map(t => {
+    $('history').scrollTop = 0;
+  }
+
+  function filterHistory() {
+    const group = $('eventGroup').value;
+    eventRows = s.events.filter(e => {
+      if (!s.operation || group === 'all') return true;
+      if (group === 'hub') return hubEvents.has(e.type);
+      return !hubEvents.has(e.type) && e.type !== 'delivered' && e.type !== 'sortie';
+    }).reverse();
+    historyPage(0);
+  }
+
+  function taskPage(offset) {
+    taskOffset = offset;
+    const end = Math.min(offset+taskLimit,taskRows.length);
+    $('taskControls').hidden = taskRows.length <= taskLimit;
+    $('taskBack').disabled = !offset;
+    $('taskNext').disabled = end === taskRows.length;
+    text('taskRange',end ? (offset+1) + '–' + end + ' / ' + taskRows.length : '0');
+    $('assignments').replaceChildren(...taskRows.slice(offset,end).map(t => {
       const row = document.createElement('tr');
       const label = document.createElement('th');
       label.scope = 'row';
@@ -786,7 +919,27 @@
       }
       return row;
     }));
-    $('history').scrollTop = 0;
+  }
+
+  $('newer').addEventListener('click',() => historyPage(eventOffset - eventLimit));
+  $('older').addEventListener('click',() => historyPage(eventOffset + eventLimit));
+  $('eventGroup').addEventListener('change',filterHistory);
+  $('taskBack').addEventListener('click',() => taskPage(taskOffset - taskLimit));
+  $('taskNext').addEventListener('click',() => taskPage(taskOffset + taskLimit));
+
+  // The report is a snapshot, so opening it cannot race a moving assignment.
+  function openLedger() {
+    openDialog($('ledger'));
+    if (s.net) networkReport();
+    const action = s.charging ? 'yeniden atama' : 'devir';
+    text('ledgerStats',clock(s.time) + ' · ' + s.stats.delivered + '/' + (objective() || '—') +
+      ' teslim · ' + s.stats.handovers + ' ' + action +
+      (s.discovery ? '' : ' · İlk dağıtımda ' + initialBids + ' teklif'));
+    $('eventGroup').value = 'mission';
+    filterHistory();
+    taskRows = s.tasks.slice().sort((a,b) => (b.status === 'open') - (a.status === 'open') ||
+      b.transfers - a.transfers || a.id - b.id);
+    taskPage(0);
   }
 
   // Number of robot-steps stopped by the guard in each second. Every row
@@ -875,7 +1028,9 @@
       (s.net ? ';pil_profili;otomatik_kesinti;kesinti;bagli;saglikli;en_cok_atlama;ortalama_pil_yuzde;pil_nedeniyle_elenen;radyosu_kapali' : '') +
       (s.charging ? ';donus_talebi;donuste;sarj_sirasi;sarjdaki_robot;sarjdaki_pil_yuzde;tam_dolum;sarj_sonrasi_ucus' : '') +
       (s.discovery ? ';dagitim;otomatik_artis;kesif_robotu;tasiyici;bildirilen_bolge;iletim_bekleyen_kapsul;dalga;bildirilen_ihtiyac;atama_bekleyen' +
-        s.zones.map(({id}) => ['tespit','ihtiyac','gorevde','oncelik','sinyal'].map(k => ';'+id+'_'+k).join('')).join('') : '');
+        s.zones.map(({id}) => ['tespit','ihtiyac','gorevde','oncelik','sinyal'].map(k => ';'+id+'_'+k).join('')).join('') : '') +
+      (s.operation ? ';kapsul_hedefi;sarj_noktasi;sarjda;sarj_sirasi;en_uzun_sira;baslayan_sarj;toplam_bekleme_sn;en_uzun_bekleme_sn' +
+        ';donuste;kovana_donus;tam_dolum;yuklemede;tasiyici_kalkisi;yeni_yukle_kalkis;son_teslim_sn' : '');
     const lines = samples.slice();
     if (lines.at(-1)[3] !== decimal(s.time)) lines.push(sampleRow());
     const csv = [header,...lines.map(row => row.join(';'))].join('\r\n');

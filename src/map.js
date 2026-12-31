@@ -109,10 +109,12 @@ function flightMap(canvas, controls) {
     ctx.restore();
   }
 
-  function drawZone(zone, discovery = false) {
+  function drawZone(zone, discovery, continuous) {
     const { x, y, id, delivered, demand } = zone;
     const color = colors[id];
-    const r = Math.max(58, 21 + Math.sqrt(demand) * 10);
+    // One field serves many waves. Scale it to the landing pads, not to
+    // hundreds of historical pods. The badge tracks cumulative demand.
+    const r = continuous ? 74 : Math.max(58, 21 + Math.sqrt(demand) * 10);
     const gradient = ctx.createRadialGradient(x,y,0,x,y,r);
     gradient.addColorStop(0, color + '3c');
     gradient.addColorStop(1, color + '08');
@@ -142,9 +144,9 @@ function flightMap(canvas, controls) {
       const caption = pending ? 'Rapor…' : delivered + '/' + demand;
       // The map controls occupy the top right on narrow screens. Keep A
       // below them and B beneath its station, clear of flight paths.
-      const cx = id === 'B' ? x : Math.min(912, x+r+(mobile ? 93 : 56));
+      const cx = id === 'B' ? x : Math.min(continuous && mobile ? 890 : 912, x+r+(mobile ? 93 : 56));
       const cy = id === 'B' ? (mobile ? Math.min(410,y+r+38) : y-r-24) :
-        id === 'A' && mobile ? y+45 : y;
+        id === 'A' && mobile ? y+(continuous ? 80 : 45) : y;
       chip(caption,cx,cy,pending ? warning : color);
     } else if (!mobile) {
       const text = id === 'A' ? 'Sağlık' : id === 'B' ? 'Su' : 'Gıda';
@@ -217,6 +219,7 @@ function flightMap(canvas, controls) {
     disk(x,y,r,gold + '08',gold + '44');
     ctx.save();
     ctx.translate(x,y);
+    if (s.operation && s.drones.length > 70) ctx.scale(.7,.7);
     ctx.shadowBlur = 25;
     ctx.shadowColor = gold;
     ctx.fillStyle = gold;
@@ -229,21 +232,58 @@ function flightMap(canvas, controls) {
     ctx.fillRect(-7,-2,14,4);
     ctx.fillRect(-2,-7,4,14);
     ctx.restore();
+    if (s.operation) {
+      drawPorts(s.operation,x,y+r+32);
+      return;
+    }
     const dock = s.charging?.dock;
     const name = dock ? 'ŞARJ %' + Math.round(s.drones[dock-1].battery) : 'KOVAN';
     chip(name, x, y+r+26, gold);
   }
 
-  // Returning craft have no delivery slot. Their dashed line points home
-  // and disappears with the other routes when the operator hides that layer.
-  function drawReturns(s) {
+  // The bar shows occupied ports. Each carrier's own battery is drawn at its
+  // landing pad, so a long queue never hides the robots already charging.
+  function drawPorts({ ports, docks },x,y) {
+    ctx.save();
+    // Keep the right edge clear of the third scout's starting position.
+    ctx.translate(mobile ? x-10 : x,y);
+    const unit = mobile ? 1.52 : 1;
+    ctx.scale(unit,unit);
+    ctx.beginPath();
+    ctx.roundRect(-67,-17,134,38,9);
+    ctx.fillStyle = dark;
+    ctx.fill();
+    ctx.strokeStyle = gold+'99';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    label('KOVAN',-33,-3,gold);
+    label(docks.length+'/'+ports,35,-3,'#eff5ff');
+    ctx.save();
+    ctx.translate(6,-3);
+    ctx.scale(.72,.72);
+    ctx.fillStyle = gold;
+    ctx.fill(bolt);
+    ctx.restore();
+    const step = 114/ports;
+    for (let i = 0; i < ports; i++) {
+      ctx.fillStyle = i < docks.length ? gold : '#445872';
+      ctx.fillRect(-57+i*step,10,step-1.5,4);
+    }
+    ctx.restore();
+  }
+
+  // Show the return destination while the route layer is visible.
+  function drawReturns(s, selectedId) {
     ctx.save();
     for (const d of s.drones) {
       if (d.state !== 'returning') continue;
-      const dx = s.hive.x-d.x, dy = s.hive.y-d.y;
+      // A fan of dashed lines would obscure a fleet approaching the hive.
+      if (s.operation && d.id !== (focused || selectedId)) continue;
+      const home = d.home || s.hive;
+      const dx = home.x-d.x, dy = home.y-d.y;
       const distance = Math.hypot(dx,dy);
       if (distance < 36) continue;
-      const path = [d,{ x:s.hive.x-18*dx/distance, y:s.hive.y-18*dy/distance }];
+      const path = [d,{ x:home.x-18*dx/distance, y:home.y-18*dy/distance }];
       line(path, dark, 5);
       ctx.setLineDash([10,6]);
       line(path, gold, 3);
@@ -355,7 +395,7 @@ function flightMap(canvas, controls) {
       if (d.state === 'failed') continue;
       const { x,y } = d;
       const selected = d.id === selectedId || d.id === focused;
-      if (atDock(d) && d.state !== 'charging' && !selected) continue;
+      if (!s.operation && atDock(d) && d.state !== 'charging' && !selected) continue;
       if (d.muted) {
         disk(x+9,y-10,6,dark,'#ff9d88',1.7);
         line([{x:x+5,y:y-6},{x:x+13,y:y-14}],'#ff9d88',2);
@@ -365,7 +405,7 @@ function flightMap(canvas, controls) {
       if (selected) {
         const color = d.battery < 20 ? '#ff9d88' : assigned;
         const w = mobile ? 48 : 34;
-        const top = y + (atDock(d) ? 43 : 23);
+        const top = y + (atDock(d) && !s.operation ? 43 : 23);
         ctx.fillStyle = dark;
         ctx.fillRect(x-w/2-2,top,w+4,9);
         ctx.fillStyle = '#536780';
@@ -383,6 +423,7 @@ function flightMap(canvas, controls) {
     // courier leaves to pick up a different pod.
     for (const t of s.tasks) {
       if (t.status === 'delivered') {
+        if (s.operation) continue;
         const { x, y } = t.slot;
         ctx.fillStyle = dark;
         ctx.fillRect(x-5,y-5,10,10);
@@ -435,7 +476,7 @@ function flightMap(canvas, controls) {
         ctx.fillStyle = gold;
         ctx.fillRect(x-4.5,y-4.5,3,9);
         ctx.fillRect(x+1.5,y-4.5,3,9);
-      } else if (d.state === 'returning') {
+      } else if (d.state === 'returning' && !s.operation) {
         disk(x,y,16,null,dark,6);
         disk(x,y,16,null,gold,3);
       } else if (d.queue.length || (d.taskId && s.tasks[d.taskId-1].transfers)) {
@@ -443,7 +484,7 @@ function flightMap(canvas, controls) {
         disk(x,y,15,null,assigned,2.8);
       }
       if (d.id === selectedId) {
-        const ring = atDock(d) ? (mobile ? 34 : 29) : 20;
+        const ring = atDock(d) && !s.operation ? (mobile ? 34 : 29) : 20;
         disk(x,y,ring,null,dark,5);
         disk(x,y,ring,null,'white',2);
       }
@@ -452,6 +493,36 @@ function flightMap(canvas, controls) {
   }
 
   function drawUnit(s, d) {
+    if (s.operation) {
+      const { x, y, state } = d;
+      if (state === 'charging') {
+        disk(x,y,8,dark,'#536780',2.5);
+        ctx.beginPath();
+        ctx.arc(x,y,8,-Math.PI/2,(d.battery/50-.5)*Math.PI);
+        ctx.strokeStyle = gold;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.save();
+        ctx.translate(x,y);
+        ctx.scale(.45,.45);
+        ctx.fillStyle = gold;
+        ctx.fill(bolt);
+        ctx.restore();
+        return;
+      }
+      if (state === 'waiting') {
+        disk(x,y,5,warning,dark,2);
+        return;
+      }
+      if (state === 'loading' || (state === 'done' && d.target)) {
+        ctx.fillStyle = dark;
+        ctx.fillRect(x-6,y-6,12,12);
+        ctx.strokeStyle = state === 'loading' ? assigned : colors[d.target];
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(x-5,y-5,10,10);
+        return;
+      }
+    }
     if (s.discovery && d.state === 'done' && !d.target) {
       disk(d.x,d.y,5,dark,'#98c9ffbc',2);
       return;
@@ -495,7 +566,7 @@ function flightMap(canvas, controls) {
     } else {
       if (d.held) disk(x,y,10,'#ff727e55','#ff727e',2.5);
       ctx.translate(x,y);
-      const goal = state === 'returning' ? s.hive : d.slot;
+      const goal = state === 'returning' ? d.home || s.hive : d.slot;
       ctx.rotate(d.vx || d.vy ? Math.atan2(d.vy,d.vx) : Math.atan2(goal.y-y,goal.x-x));
       if (scouting) disk(0,0,mobile ? 24 : 19,dark,gold,2.5);
       const size = scouting ? (mobile ? 1.65 : 1.3) :
@@ -516,7 +587,7 @@ function flightMap(canvas, controls) {
     if (s !== currentRun || s.time < sampled) {
       currentRun = s;
       trails.clear();
-      for (const d of s.drones) trails.set(d.id,[{x:d.x,y:d.y}]);
+      for (const d of s.drones) trails.set(d.id,[{x:d.x,y:d.y,time:s.time}]);
       sampled = 0;
     }
     ctx.drawImage(base,0,0,1000,600);
@@ -524,7 +595,12 @@ function flightMap(canvas, controls) {
     if (s.time - sampled >= .08) {
       for (const d of s.drones) {
         const history = trails.get(d.id);
-        history.push({x:d.x,y:d.y});
+        history.push({x:d.x,y:d.y,time:s.time});
+        // A single rendered frame at high speed may cover several seconds.
+        // Never connect an old outbound path to a new return or a later trip.
+        if (s.operation && d.state !== 'scouting') {
+          while (s.time - history[0].time > 1.2) history.shift();
+        }
         if (history.length > (d.state === 'scouting' ? 240 : 15)) history.shift();
       }
       sampled = s.time;
@@ -533,19 +609,24 @@ function flightMap(canvas, controls) {
       drawSurvey(s);
       for (const d of s.drones) if (d.state === 'scouting') drawScan(s,d);
     } else if (controls.routes.checked) s.zones.forEach(z => drawRoutes(s,z));
+    // In a busy hive the charging-pad spokes can cover the central marker.
+    const radio = s.net && controls.radio.checked;
+    if (s.operation && radio) drawNetwork(s,selectedId,false);
     drawHive(s);
     for (const z of s.zones) {
-      if (!s.discovery || z.detected) drawZone(z,Boolean(s.discovery));
+      if (!s.discovery || z.detected) drawZone(z,s.discovery,s.operation);
     }
     const ready = s.charging && !s.charging.dock && s.drones.some(d => d.state === 'done' && d.readyAfterCharge);
     const dockVisible = s.charging?.dock || ready;
-    if (s.net && controls.radio.checked) drawNetwork(s, selectedId, dockVisible);
+    if (!s.operation && radio) drawNetwork(s, selectedId, dockVisible);
     if (s.tasks) relayRoutes(s);
-    if (s.charging && controls.routes.checked) drawReturns(s);
-    for (const d of s.drones) drawUnit(s,d);
+    if ((s.charging || s.operation) && controls.routes.checked) drawReturns(s,selectedId);
+    // Monitoring scouts stay visible between drops at reused landing pads.
+    for (const d of s.drones) if (!s.operation || d.state !== 'watch') drawUnit(s,d);
+    if (s.operation) for (const d of s.drones) if (d.state === 'watch') drawUnit(s,d);
     if (s.tasks) relayMarkers(s, selectedId);
     if (dockVisible) drawDock(s, ready);
-    if (s.net && controls.radio.checked) drawRadioStatus(s, selectedId);
+    if (radio) drawRadioStatus(s, selectedId);
     const stop = s.disruption;
     if (stop && s.time >= stop.start && s.time < stop.end) {
       const d = s.drones.find(d => d.id === stop.id);

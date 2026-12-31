@@ -6,9 +6,33 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında, tek düzlemde hareket eden robotları kullanıyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 0.7 · Sürekli operasyon
+
+**100 robot 1.000 kapsülü nasıl teslim eder?** Üç robot bölgeleri tarar. Diğer 97 robot yeni kapsülleri yükler, teslim eder, kovandaki kendi yerlerine döner ve şarj sırasına girer. Dolumu biten taşıyıcı yeniden görev alabilir.
+
+1. `index.html` dosyasını tarayıcıda aç. Kurulum veya internet gerekmez. **Sürekli operasyon** senaryosunda **100** robot, **1.000** kapsül ve **12** şarj noktası seç. Diğer ayarları değiştirme.
+2. **Başlat** ile keşif, yükleme ve ilk teslimatları izle. **Sonuca git** ile uzun koşuyu hızlandırabilirsin. **Duraklat** ile istediğin anda durdurup bir taşıyıcının pilini ve görevini incele.
+3. **Görevler** ekranında son teslim zamanını, şarj bekleme sürelerini ve görev sahiplerini incele. **Kovan işlemleri** filtresi yükleme, dönüş ve şarj kayıtlarını gösterir.
+4. **Verileri indir** ile ölçümleri ve tüm olayları CSV olarak kaydet. Yeni bir deney için planı değiştir. Uçuş sırasında bir bölgeye **+2** ile talep eklemek koşuyu sıfırlamaz.
+
+| Robot | Hedef | Teslim | Normal uçuş grubu | Yeniden yükleme | Son teslim | Kovan hazır |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 12 | 100 | 100 | 25 | 92 | 1.259,93 sn | 1.291,97 sn |
+| 36 | 100 | 100 | 7 | 68 | 371,57 sn | 403,60 sn |
+| 64 | 100 | 100 | 4 | 40 | 224,33 sn | 256,17 sn |
+| 100 | 100 | 100 | 3 | 4 | 175,13 sn | 206,83 sn |
+| 36 | 1.000 | 1.000 | 63 | 968 | 3.134,70 sn | 3.166,73 sn |
+| 100 | 1.000 | 1.000 | 21 | 904 | 1.063,33 sn | 1.122,80 sn |
+
+Tüm satırlarda karışık pil, 12 şarj noktası, dans sinyali, ağ kesintisi, bir arıza ve sonradan bildirilen gıda ihtiyacı kullanıldı. Her koşuda bir kurtarma uçuşu yapıldı. Bu uçuşlar normal gruplardan ayrı sayılır. Süreler simülasyon saatine aittir.
+
+**Şarj noktası sayısının etkisi** 36 robot ve 100 kapsülle belirgin. Bir noktadan dörde çıkınca ortalama bekleme 163,19 saniyeden 13,38 saniyeye düştü. 12 noktada ortalama 2,18 saniye, 24 noktada sıfırdı. Son iki denemede son teslim aynı anda gerçekleşti.
+
+[Şarj deneyleri, görev devri ve modelin sınırları](docs/surekli-operasyon.md)
+
 ## 0.6 · Keşif ve yardım
 
-`index.html` dosyasını tarayıcıda aç. Kurulum veya internet gerekmez. **Keşif ve yardım** senaryosu 3 keşif robotu ve 33 taşıyıcıyla açılır. **4×** hızını seçip **Başlat** düğmesine bas.
+**Keşif ve yardım** senaryosunu ve **36** robotu seç. Bu deneyde 3 keşif robotu ve 33 taşıyıcı var. **4×** hızını seçip **Başlat** düğmesine bas.
 
 1. HF-002, ağ kesikken B bölgesinde 7 kapsüllük su ihtiyacı tespit eder. **Görevler** ekranında keşif anını ve 1,47 saniye sonra kovana ulaşan raporu incele.
 2. İlk 17 taşıyıcı 14. saniyede kalkar. 20. saniyede HF-018 arızalanır. HF-036 onun kapsülünü devralır.
@@ -126,6 +150,7 @@ HTML, CSS ve JavaScript ile çalışır. Test ve derleme için Node.js 20 veya �
 
 ```sh
 node --test
+node scripts/operation-sweep.js
 node scripts/discovery-sweep.js
 node scripts/charging-sweep.js
 node scripts/charging-sweep.js --range
@@ -139,6 +164,7 @@ node scripts/build.js
 ```
 
 - Testler görev paylaşımını, yoğunluk ölçümünü, fren sonrası toparlanmayı ve teslimatları kontrol eder. 48 referans koşusunda iki adım arasındaki en küçük mesafe bağımsız olarak da hesaplanır.
+- Sürekli operasyon taraması dört filo boyutunu, dört şarj düzenini ve 1.000 kapsüllük iki koşuyu kapsar. Görev kimlikleri, teslimatlar, dönüşler, şarj sırası ve bekleme süreleri olay kayıtlarıyla karşılaştırılır.
 - Keşif taramasında 96 koşunun tamamında talep karşılandı. 384 rapor, 3.744 teslimat, 48 kurtarılan görev ve sıfır temas adımı kaydedildi. En uzun rapor bekleme süresi 1,47 saniyeydi. Radyo kaybı ve kapasite sınırı ayrıca birim testlerinde sınanır.
 - Kovana dönüş taramasında aynı 74 koşunun 72’si tam teslimle bitti. 3.827 kapsül teslim edildi ve 24 şarj tamamlandı. Tek robot arızasında ve bütün radyoların kapatıldığı arızalı koşuda birer görev açık kaldı. Ek `--range` taraması 1–100 robotun her birini düşük pille, kesintili ve kesintisiz olarak sınar.
 - Ağ ve batarya taraması 74 koşuda 3.803 teslimat, 48 kurtarılan görev ve sıfır temas adımı kaydetti. 56 koşu tam teslimle, 18 koşu beklendiği gibi eksik teslimle sonuçlandı. Program açık görevleri ve nedenlerini de denetler.

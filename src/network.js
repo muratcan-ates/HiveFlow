@@ -13,6 +13,11 @@
   const travelCost = (a,b) => distance(a,b) / DISTANCE;
   // A docked or returning robot can relay a message but cannot promise work.
   const available = d => d.state === 'flight' || d.state === 'drop' || d.state === 'done';
+  // In continuous service a pickup is a separate round trip from the
+  // carrier's own pad. Never commit one carrier to two simultaneous sorties.
+  const eligible = (s,d) => s.operation
+    ? d.role === 'carrier' && d.state === 'done' && !d.target && !d.queue.length
+    : available(d);
   const servicing = d => d.state === 'staged' || d.state === 'returning' ||
     d.state === 'waiting' || d.state === 'charging';
 
@@ -45,7 +50,7 @@
       if (!request.round) continue;
       const paths = request.round.paths;
       for (const [id,path] of paths) {
-        if (net.blackout || !available(s.drones[id-1]) || !intact(s,path)) {
+        if (net.blackout || !eligible(s,s.drones[id-1]) || !intact(s,path)) {
           paths.delete(id);
           net.invalidated++;
         }
@@ -110,7 +115,8 @@
   }
 
   function canLaunch(d, task) {
-    return d.battery - required({ x:d.x, y:d.y, load:0 }, task) >= RESERVE;
+    return d.battery - required({ x:d.x, y:d.y, load:0 }, task) -
+      (d.home ? travelCost(task.slot,d.home) : 0) >= RESERVE;
   }
 
   function remainingAfter(d, agent, task) {
@@ -129,7 +135,7 @@
       if (s.charging || s.discovery) {
         maxHops = 0;
         for (const [id,path] of paths) {
-          if (!available(s.drones[id-1])) paths.delete(id);
+          if (!eligible(s,s.drones[id-1])) paths.delete(id);
           else maxHops = Math.max(maxHops, path.length - 1);
         }
         if (!paths.size) return;
@@ -145,8 +151,8 @@
       // Multiple auctions can close on the same tick. Reprice the entire
       // remaining queue in ledger order so no unit pledges its energy twice.
       const agent = estimate(s,d);
-      const remaining = remainingAfter(d, agent, task);
-      if (remaining >= RESERVE) {
+      const remaining = remainingAfter(d, agent, task) - (s.operation ? travelCost(task.slot,d.home) : 0);
+      if (remaining >= RESERVE && (!s.operation || eligible(s,d))) {
         candidates.push({ ...agent, remaining, hops:path.length-1 });
       } else {
         excluded++;

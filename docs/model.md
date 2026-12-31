@@ -6,6 +6,8 @@ Bu sayfa 0.2 ile gelen dört karşılaştırma senaryosunu anlatır. 0.3’teki 
 
 0.6’daki [keşif ve yardım senaryosunda](kesif-ve-yardim.md) üç robot tarama yapar. Taşıyıcılar yalnızca kovana ulaşan raporlardaki taleplere göre görevlendirilir. Kapsül sayısı uçuş sırasında değişebilir.
 
+0.7’de [sürekli operasyon](surekli-operasyon.md) senaryosu keşif uçuşlarını çoklu şarj noktaları ve yeni kapsül yükleme döngüsüyle birleştirir. Aynı taşıyıcı birden fazla görev tamamlayabilir.
+
 ## Görev ataması
 
 Operatör bir senaryo seçer. Yazılım bölge kotalarını en büyük kalan yöntemiyle tamsayıya çevirir. Böylece toplam talep, filodaki araç sayısına eşittir. Örneğin A öncelikli, 36 robotlu koşuda kotalar 22, 7 ve 7 olur. Başlangıç noktaları ve teslim yuvaları altıgen komşuluk oluşturacak şekilde dizilir.

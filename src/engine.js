@@ -10,6 +10,8 @@
     ? require('./charging.js') : globalThis.HiveCharging;
   const discovery = typeof module !== 'undefined' && module.exports
     ? require('./discovery.js') : globalThis.HiveDiscovery;
+  const operation = typeof module !== 'undefined' && module.exports
+    ? require('./operation.js') : globalThis.HiveOperation;
   const active = d => d.state === 'flight' || d.state === 'drop' || d.state === 'returning' || d.state === 'scouting';
   const DT = 1 / 30;
   const RADIUS = 6;
@@ -179,12 +181,11 @@
   // The observer's own ID, swarm size, destinations and scenario are irrelevant.
   function sense(drones) {
     for (const d of drones) d.neighbors = d.density = 0;
-    for (let i = 0; i < drones.length; i++) {
-      const a = drones[i];
-      if (!active(a)) continue;
+    const flying = drones.filter(active);
+    for (let i = 0; i < flying.length; i++) {
+      const a = flying[i];
       for (let j = 0; j < i; j++) {
-        const b = drones[j];
-        if (!active(b)) continue;
+        const b = flying[j];
         const d2 = dist2(a, b);
         if (d2 > SENSE * SENSE) continue;
         const weight = 1 - Math.sqrt(d2) / SENSE;
@@ -200,6 +201,7 @@
   // Use the tightest forward constraint rather than summing pairwise pushes.
   // Read only the previous state, never a peer's partially updated move.
   function densitySteer(drones, moves, controls, densityOverride) {
+    const flying = drones.filter(active);
     for (let i = 0; i < drones.length; i++) {
       const a = drones[i], m = moves[i], c = controls[i];
       if (a.state !== 'flight') continue;
@@ -216,8 +218,8 @@
       const spacing = DIAMETER + 2 + 2 * rho * (1 - c.stall / RELAX_TICKS);
       const headway = 0.2 + 0.3 * rho;
       let looming = 0, cap = speed, side = 0;
-      for (const b of drones) {
-        if (a === b || !active(b)) continue;
+      for (const b of flying) {
+        if (a === b) continue;
         const dx = b.x - a.x, dy = b.y - a.y;
         const d2 = dx * dx + dy * dy;
         const along = dx * ex + dy * ey;
@@ -276,13 +278,18 @@
   // A separate guard checks the whole relative line segment. Holding one pair
   // can invalidate a previous check, so recheck until no new hold is needed.
   function guard(s, moves) {
+    // Keep stable robot order, but don't visit pairs on the ground. During
+    // a charging bottleneck only a fraction of the fleet can be in the air.
+    const indices = [];
+    for (let i = 0; i < s.drones.length; i++) if (active(s.drones[i])) indices.push(i);
     let changed, min2;
     do {
       changed = false;
       min2 = Infinity;
-      for (let i = 0; i < s.drones.length; i++) {
-        for (let j = 0; j < i; j++) {
-          if (!active(s.drones[i]) || !active(s.drones[j])) continue;
+      for (let u = 0; u < indices.length; u++) {
+        const i = indices[u];
+        for (let v = 0; v < u; v++) {
+          const j = indices[v];
           const d2 = sweptDistance2(s.drones[i], s.drones[j], moves[i], moves[j]);
           min2 = Math.min(min2, d2);
           if (d2 >= GUARD_DISTANCE2) continue;
@@ -308,7 +315,7 @@
     if (min2 <= DIAMETER ** 2) s.stats.collisions++;
   }
 
-  function tick(s, frames, controls, survey) {
+  function tick(s, frames, controls, survey, moves, last) {
     if (s.net) network.beforeStep(s);
     if (s.tasks) {
       relay.beforeStep(s);
@@ -321,10 +328,16 @@
     const a = frames[index - 1], b = frames[index];
     const t = clamp((s.time - a.time) / (b.time - a.time), 0, 1);
     const ease = t * t * (3 - 2 * t);
-    const moves = s.drones.map((d, i) => {
+    for (let i = 0; i < s.drones.length; i++) {
+      const d = s.drones[i];
       const p = a.points[i], q = b.points[i];
-      const m = { x: 0, y: 0, dx: 0, dy: 0, brake: 0, risk: 0, avoiding: false };
-      if (d.state === 'scouting' || d.state === 'returning' || (recovery && d.state === 'flight')) {
+      const m = moves[i];
+      m.x = m.y = m.dx = m.dy = m.brake = m.risk = 0;
+      m.avoiding = false;
+      m.heldBy = null;
+      if (s.operation && d.state === 'returning') {
+        operation.returnMove(s,d,m);
+      } else if (d.state === 'scouting' || d.state === 'returning' || (recovery && d.state === 'flight')) {
         // Fly exactly to the released pod, then exactly to its reserved pad.
         // Never cut a corner when a single tick would overshoot a waypoint.
         const nextPoint = d.state === 'returning' ? s.hive :
@@ -340,8 +353,7 @@
         m.x = (p.x + (q.x - p.x) * ease - d.x) * 2 * DT;
         m.y = (p.y + (q.y - p.y) * ease - d.y) * 2 * DT;
       }
-      return m;
-    });
+    }
     // A reserved recovery leg uses its agreed path. The independent guard
     // remains active for both recovery and first-wave flights.
     if (!recovery) {
@@ -384,7 +396,10 @@
       } else if (d.state === 'drop') {
         d.progress = nextProgress;
         if (d.progress === 1) {
-          if (s.tasks) relay.complete(s, d);
+          if (s.tasks) {
+            const task = relay.complete(s,d);
+            if (s.operation) operation.delivered(s,d,task);
+          }
           d.state = 'done';
           s.zones.find(z => z.id === d.target).delivered++;
           s.stats.delivered++;
@@ -400,22 +415,29 @@
     });
     s.stats.maxHeld = Math.max(s.stats.maxHeld, held);
     if (s.charging) charging.advance(s,DT);
+    if (s.operation) operation.advance(s,DT,frames);
     if (!survey) s.finished = s.stranded || relay.finished(s);
-    if (s.net) network.afterStep(s, relay.estimate, relay.award);
+    // Confirmed carrier flights use no radio input. During a batched step
+    // only the stationary observers need their direct station links. Always
+    // rebuild for bids, scans, landing/dispatch and every visible snapshot.
+    const inTransit = s.operation && !last && !s.net.pending && s.time > 14 &&
+      !s.discovery.pending && !s.drones.some(d => d.state === 'scouting') &&
+      s.drones.some(active) && s.time < 120000;
+    if (s.net && !inTransit) network.afterStep(s, relay.estimate, relay.award);
     if (survey) survey.update(frames,DIAMETER);
     else if (s.charging) charging.dispatch(s, DIAMETER);
     else if (s.tasks) relay.launch(s, DIAMETER);
-    sense(s.drones);
+    if (!inTransit || !recovery) sense(s.drones);
   }
 
   function create({ count = 36, scenario = 'balanced', adaptive, mode,
     densityOverride = null, autoFail = true, autoOutage = true,
-    policy = 'dance', autoSurge = true,
+    policy = 'dance', autoSurge = true, target = 100, ports = 12,
     power = scenario === 'recharge' ? 'limited' : 'mixed' } = {}) {
     if (!Number.isInteger(count) || count < 1 || count > 100) {
       throw new RangeError('count must be an integer from 1 to 100');
     }
-    if (!['balanced', 'urgent', 'corridor', 'braking', 'relay', 'network', 'recharge','discovery'].includes(scenario)) {
+    if (!['balanced', 'urgent', 'corridor', 'braking', 'relay', 'network', 'recharge','discovery','continuous'].includes(scenario)) {
       throw new RangeError('Unknown scenario');
     }
     if (typeof autoFail !== 'boolean') throw new TypeError('autoFail must be a boolean');
@@ -433,7 +455,7 @@
     const zones = ZONES.map(z => ({ ...z }));
     const pitch = Math.min(32, 208 / Math.sqrt(count));
     const start = lattice(HIVE, count, pitch, 1);
-    const exploring = scenario === 'discovery';
+    const exploring = scenario === 'discovery' || scenario === 'continuous';
     const connected = scenario === 'network' || scenario === 'recharge' || exploring;
     const plan = exploring ? {tasks:[],goals:start} :
       scenario === 'relay' || connected ? relay.plan(start, requests(count, zones, false).flat()) : null;
@@ -454,6 +476,7 @@
     const stats = { collisions: 0, minDistance: count === 1 ? Infinity : pitch,
       delivered: 0, avoidances: 0, interventions: 0, blocked: 0, maxHeld: 0, slowSteps: 0 };
     const controls = drones.map(() => ({ dx: 0, dy: 0, brake: 0, risk: 0, stall: 0 }));
+    const moves = drones.map(() => ({ x:0, y:0, dx:0, dy:0, brake:0, risk:0, avoiding:false, heldBy:null }));
     let ticks = 0, remainder = 0, survey;
     const s = {
       time: 0, drones, zones, stats, scenario, mode, adaptive: mode !== 'off', densityOverride,
@@ -466,18 +489,21 @@
         while (!s.finished && remainder >= DT - 1e-10) {
           remainder -= DT;
           s.time = ++ticks * DT;
-          tick(s, frames, controls, survey);
+          tick(s, frames, controls, survey, moves, remainder < DT - 1e-10);
         }
       },
     };
     if (plan) {
       relay.attach(s, plan.tasks, autoFail);
+      if (scenario === 'continuous') operation.attach(s,target,ports);
       if (exploring) survey = discovery.attach(s, policy, autoSurge, lattice);
       if (connected) network.attach(s, power, autoOutage);
+      if (s.operation) operation.prepare(s);
       if (scenario === 'recharge') charging.attach(s);
       s.fail = id => {
         if (!relay.fail(s, id)) return false;
         if (s.charging) charging.remove(s,id);
+        if (s.operation) operation.remove(s,id);
         if (s.net) network.refresh(s);
         if (survey) survey.sync();
         sense(s.drones);

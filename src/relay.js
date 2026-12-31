@@ -85,6 +85,13 @@
   // Both a controlled return and a failure leave the pod at a real position.
   // A robot that has already left it can fail without opening it twice.
   function withdraw(s, d, state) {
+    // A pod still on the loading pad needs another carrier, not a pickup
+    // flight. Keep the original task ID and return it to the waiting list.
+    if (d.state === 'loading') {
+      const task = taskOf(s,d.taskId);
+      Object.assign(task,{owner:null, originalOwner:null, status:'waiting', wave:null, slot:null});
+      d.taskId = null;
+    }
     // Before pickup the pod is still at its original position. Afterwards the
     // new carrier has it, including during an interrupted, unconfirmed drop.
     if (d.leg === 'deliver') taskOf(s,d.taskId).pickup = point(d);
@@ -159,6 +166,7 @@
       log(s, 'recovered', d, task);
     }
     d.taskId = d.leg = null;
+    return task;
   }
 
   // Recovery uses straight legs. Two couriers can leave their landing pads
@@ -190,7 +198,7 @@
     return task.pickup ? [d, task.pickup, task.slot] : [d, task.slot];
   }
 
-  function launch(s, diameter, onLaunch) {
+  function launch(s, diameter, onLaunch, single = false) {
     if (!s.stats.handovers || s.finished) return;
     const moving = s.drones.filter(airborne);
     // First let outbound traffic clear the plane. Delivered vehicles wait at
@@ -216,6 +224,7 @@
       d.target = task.target;
       d.slot = task.slot;
       if (onLaunch) onLaunch(s,d,task);
+      if (single) return;
     }
   }
 
