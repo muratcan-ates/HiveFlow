@@ -77,6 +77,7 @@
       options.target = Number($('target').value);
       options.ports = Number($('ports').value);
       options.hiveMode = $('hiveMode').value;
+      options.environment = $('environment').value;
       options.drill = $('drill').value;
     }
     return options;
@@ -95,6 +96,7 @@
     $('target').value = plan.target;
     $('ports').value = plan.ports;
     $('hiveMode').value = plan.hiveMode;
+    $('environment').value = plan.environment ?? 'off';
     $('autoFail').checked = plan.autoFail;
     $('autoBlackout').checked = plan.autoOutage;
     $('autoSurge').checked = plan.autoSurge;
@@ -108,8 +110,9 @@
     } else {
       // Keep the original controls when switching directly between drills.
       previousPlan ??= settings();
-      applyPlan(drill === 'hub' || drill === 'partition' ? {
+      applyPlan(['hub','partition','weather'].includes(drill) ? {
         count:36, mode:'density', policy:'fairDance', power:'mixed', target:100, ports:12,
+        environment:drill === 'weather' ? 'wind' : 'off',
         hiveMode:'smart', autoFail:drill === 'partition', autoOutage:true, autoSurge:true,
       } : { count:12, mode:'density', policy:'dance', power:'full', target:100, ports:12, hiveMode:'single',
         autoFail:drill === 'handover', autoOutage:false, autoSurge:false });
@@ -151,6 +154,7 @@
   function survey() {
     let flying = 0, dropping = 0, density = 0, held = 0;
     for (const d of s.drones) {
+      if (d.staged) continue;
       if (d.state === 'flight' || d.state === 'returning' || d.state === 'scouting') flying++;
       else if (d.state === 'drop') dropping++;
       else continue;
@@ -169,6 +173,7 @@
   }
 
   function strandedTitle(reason) {
+    if (reason === 'noRoute') return 'Uygun uçuş rotası yok';
     if (reason === 'noHub') return 'Güvenli dönüş rotası yok';
     if (reason === 'hubOffline') return 'Açık kovanlarda taşıyıcı yok';
     if (reason === 'unreported') return 'Keşif raporu eksik';
@@ -179,10 +184,30 @@
     return 'Sağlıklı robot kalmadı';
   }
 
+  const airErrors = {
+    occupied:'Uçuş için gereken alan dolu.',
+    traffic:'Yeni rotaların uçuş saatleri çakışıyor.',
+    energy:'Yeni rota için yeterli pil yok.',
+  };
+  const windSpeed = ({x,y}) => decimal(Math.hypot(x,y));
+  const windAngle = ({x,y}) => Math.atan2(y,x) * 180 / Math.PI;
+  function windDirection(wind) {
+    const directions = ['Doğuya','Güneydoğuya','Güneye','Güneybatıya','Batıya','Kuzeybatıya','Kuzeye','Kuzeydoğuya'];
+    return directions[(Math.round(windAngle(wind)/45) + 8) % 8];
+  }
+  const windInfo = wind => wind.x || wind.y ? windDirection(wind) + ' ' + windSpeed(wind) + ' br/sn' : 'Rüzgâr yok';
+
   function eventText(e, detailed = false) {
     const hub = 'K' + e.hubId;
     const route = 'K' + e.previousHubId + ' → ' + hub;
     switch (e.type) {
+      case 'zoneClosed':
+      case 'zoneOpened': return [e.type === 'zoneClosed' ? 'R1 uçuşa kapatıldı' : 'R1 uçuşa açıldı',
+        e.amount ? e.amount + ' rota yeniden planlandı' : 'Mevcut rotalar korundu'];
+      case 'zoneRejected': return ['R1 değişikliği uygulanamadı',airErrors[e.reason]];
+      case 'hubRejected': return [hub + ' kapatılamadı',airErrors[e.reason]];
+      case 'rerouted': return [unit(e.robotId) + ' rotasını değiştirdi','Kalan yol ' + decimal(e.amount) + ' br'];
+      case 'wind': return ['Rüzgâr değişti',windInfo(e)];
       case 'split': return ['Kovanlar arası bağlantı kesildi',e.amount + ' ortak görev · Kovanlar yerel çalışıyor'];
       case 'merged': return ['Kovan kayıtları eşitlendi',e.amount + ' görev güncellendi · Bağlantı kuruldu'];
       case 'localWave': return [hub + ' yerel görevleri dağıttı',e.amount + ' kapsül · Kesinti ' + e.epoch];
@@ -311,7 +336,7 @@
   function operationState() {
     let returning = 0, loading = 0;
     for (const d of s.drones) {
-      if (d.state === 'returning') returning++;
+      if (d.state === 'returning' && !d.staged) returning++;
       if (d.state === 'loading') loading++;
     }
     return { returning, loading };
@@ -344,6 +369,10 @@
     if (s.drill === 'hub' && s.time < 15 && !s.finished && s.hubs[1].online) {
       return ['K2 için arıza planlandı','15. sn’de yükleme kesilir. 105. sn’de K2 yeniden açılır.'];
     }
+    if (s.drill === 'weather' && !s.finished && s.time < 55) {
+      if (s.airspace.closed) return ['R1 uçuşa kapalı','55. sn’de alan yeniden açılır.'];
+      if (s.time < 17) return ['R1 uçuşa açık','17–55. sn arasında kısıtlama planlandı.'];
+    }
     if (pending) {
       const candidate = reservations.keys().next().value;
       const detail = candidate ? unit(candidate) + ' kurtarma için ayrıldı' : 'Uygun taşıyıcı bekleniyor';
@@ -364,7 +393,7 @@
       if (s.drill === 'hub' && s.time >= 105) {
         return ['K2 tekrar açık','Görevler ekranında kovan arızalarını inceleyebilirsin.'];
       }
-      if (!s.time) return ['Üç kovan hazır','Bir kovanı kapatarak sürünün tepkisini izle.'];
+      if (!s.time && !s.airspace) return ['Üç kovan hazır','Bir kovanı kapatarak sürünün tepkisini izle.'];
     }
     if (watch.last?.type === 'resumed') {
       return [unit(watch.last.robotId) + ' yeniden taşıyıcı',
@@ -383,6 +412,9 @@
       return ['Başlangıçta yedi radyo kapalı','20. sn’de bir taşıyıcı arızalanır. Görevi kimin aldığını izle.'];
     }
     if (s.finished) return ['Operasyon tamamlandı','Kayıtları Görevler ekranında inceleyebilirsin.'];
+    if (s.airspace) return [$('environment').selectedOptions[0].textContent,
+      s.time ? s.airspace.detours + ' dolaylı rota · ' + s.airspace.violations + ' saha ihlali' :
+        'R1’i kapatarak rotaların nasıl değiştiğini izle.'];
     return s.time ? [policyName(),'Açık devir talebi yok.'] :
       ['Görev devrini izle','Bir deney seçtiğinde ilgili plan baştan başlar.'];
   }
@@ -399,8 +431,9 @@
         '<span id="hubLoad' + h.id + '"></span><button data-hub="' + h.id + '"></button>';
       const button = row.querySelector('button');
       button.addEventListener('click',() => {
-        if (!s.setHub(h.id,!h.online)) return;
-        text('announce','K' + h.id + (h.online ? ' açıldı.' : ' kapatıldı.'));
+        const changed = s.setHub(h.id,!h.online);
+        if (!changed && !s.airspace) return;
+        if (changed) text('announce','K' + h.id + (h.online ? ' açıldı.' : ' kapatıldı.'));
         record();
         syncControls();
         paint();
@@ -440,10 +473,28 @@
     }
   }
 
+  function refreshAirspace() {
+    const { closed, wind, rerouted, lastError } = s.airspace;
+    $('airBar').classList.toggle('closed',closed);
+    text('airState',closed ? 'R1 uçuşa kapalı' : 'R1 uçuşa açık');
+    text('restriction',closed ? 'R1’i aç' : 'R1’i kapat');
+    $('restriction').disabled = s.finished;
+    $('airError').hidden = !lastError;
+    const reason = lastError && watch.rejection?.reason === lastError ? eventText(watch.rejection)[0] : 'Rota planlanamadı';
+    text('airError',lastError ? reason + '. ' + airErrors[lastError] : '');
+    const calm = !(wind.x || wind.y);
+    text('windValue',calm ? 'yok' : windSpeed(wind) + ' br/sn');
+    text('windDirection',calm ? '' : windDirection(wind));
+    $('windArrow').toggleAttribute('hidden',calm);
+    $('windArrow').style.transform = 'rotate(' + windAngle(wind) + 'deg)';
+    text('reroutes',rerouted);
+  }
+
   function refreshOperation() {
     const { ports, docks, queue, cycles, reloads } = s.operation;
     const { returning, loading } = operationState();
     if (s.hubs) refreshHubs();
+    if (s.airspace) refreshAirspace();
     text('occupied',docks.length + '/' + (s.operation.activePorts ?? ports));
     text('onReturn',returning);
     text('inQueue',queue.length);
@@ -458,6 +509,7 @@
   }
 
   function discoveryState(d) {
+    if (d.staged) return 'Kalkış sırası bekliyor';
     if (d.state === 'parked') return 'Kapalı kovanda';
     if (s.net.reservations.has(d.id)) return 'Kurtarmaya ayrıldı';
     if (d.temporaryScout && d.state !== 'failed') return 'Geçici keşif';
@@ -545,7 +597,7 @@
       selected ? unit(selected.id) + (selected.target ? ' · ' + selected.target + ' bölgesi' : '') +
       (selected.queue.length ? ' · ' + selected.queue.length + ' görev sırada' : '') :
       s.finished ? 'Yeni deneme için Tekrar düğmesine bas.' : 'Haritadan veya listeden bir robot seç.';
-    const role = selected && (s.discovery ? (s.net.reservations.has(selected.id) ? 'Kurtarmaya ayrıldı' :
+    const role = selected && (selected.staged ? discoveryState(selected) : s.discovery ? (s.net.reservations.has(selected.id) ? 'Kurtarmaya ayrıldı' :
       service[selected.state] || discoveryState(selected) || scoutRole(selected)) : service[selected.state]);
     text('faultHint',(s.hubs && selected?.hubId ? 'K' + selected.hubId + ' · ' : '') + (role ? role + ' · ' + hint : hint));
     text('failed',s.stats.failed);
@@ -655,6 +707,8 @@
     'kayit_farki','yerel_atama','yerel_teslim','esitleme_bekleniyor',
     ...[1,2,3].flatMap(id => ['bilinen_gorev','bilinen_teslim','kayit_farki','yerel_atama','yerel_teslim']
       .map(name => 'K' + id + '_' + name))];
+  const airColumns = ['hava_sahasi','bina_sayisi','R1_kapali','ruzgar_x','ruzgar_y','ruzgar_hizi',
+    'ucus_mesafesi_br','pil_tuketimi_puan','yeniden_planlanan_rota','dolambacli_rota','saha_ihlali','son_kisit_hatasi'];
   function sampleRow() {
     const { time, stats, zones, scenario, mode } = s;
     const { flying, dropping, mean, held } = survey();
@@ -713,6 +767,13 @@
         row.push(h.online ? 'evet' : 'hayır',h.ports,h.docks.length,h.queue.length,h.parked.length,
           h.departures,h.delivered,h.cycles);
       }
+    }
+    if (s.airspace) {
+      const a = s.airspace;
+      row.push(a.mode,a.buildings.length,a.closed ? 'evet' : 'hayır',decimal(a.wind.x),decimal(a.wind.y),
+        windSpeed(a.wind),decimal(a.distance),decimal(a.energy),a.rerouted,a.detours,a.violations,a.lastError ?? '');
+    }
+    if (s.mesh) {
       const m = s.mesh;
       row.push(m.split ? 'evet' : 'hayır',m.epoch,m.merges,m.merged,m.pending,m.localAssigned,m.localDelivered,
         m.awaiting ? 'evet' : 'hayır');
@@ -728,6 +789,7 @@
     if (s.discovery) {
       for (let i=sampledEvents;i<s.events.length;i++) {
         const e = s.events[i];
+        if (e.type === 'zoneRejected' || e.type === 'hubRejected') watch.rejection = e;
         if (e.type === 'handover') {
           watch.maxWait = Math.max(watch.maxWait ?? 0,e.wait);
           watch.last = e;
@@ -759,6 +821,9 @@
     if (multi && $('ports').value === '1') $('ports').value = '12';
     s = HiveEngine.create(settings());
     setupHubs();
+    for (const id of ['airBar','airReport','airFilter']) $(id).hidden = !s.airspace;
+    $('environmentChoice').hidden = !s.operation;
+    text('routesLabel',s.airspace ? 'Uçuş rotaları' : 'Görev hatları');
     const relay = Boolean(s.tasks);
     const network = Boolean(s.net);
     theatre.classList.toggle('relay',relay);
@@ -766,6 +831,7 @@
     theatre.classList.toggle('recharge',Boolean(s.charging));
     theatre.classList.toggle('discovery',Boolean(s.discovery));
     theatre.classList.toggle('continuous',Boolean(s.operation));
+    theatre.classList.toggle('airspace',Boolean(s.airspace));
     for (const id of ['operationBar','hiveChoice','operationControls','operationReport','eventControls','toEnd','drillBar','fairDance','serviceReport']) {
       $(id).hidden = !s.operation;
     }
@@ -804,7 +870,13 @@
     text('summary',s.hubs ? 'Kesintide her kovan kendi görevlerini yönetir. ' +
       (s.hiveMode === 'smart' ? 'Dönüşte yol ve şarj süresi birlikte değerlendirilir.' :
         'Taşıyıcı ulaşabileceği en yakın açık kovana döner.') : descriptions[s.scenario]);
-    text('reaction',models[s.mode]);
+    text('model',s.airspace ? 'Ek uçuş aralığı' : 'Yaklaşma tepkisi');
+    const labels = s.airspace ? { density:'1,5 br',fixed:'0,75 br',off:'0 br' } :
+      { density:'Yoğunluğa göre',fixed:'Sabit',off:'Kapalı' };
+    for (const button of $$('[data-response]')) {
+      button.textContent = labels[button.dataset.response];
+    }
+    text('reaction',s.airspace ? 'Kalkışlar 12,1 birim ve seçtiğin ek aralığa göre zamanlanır.' : models[s.mode]);
     paint();
   }
 
@@ -894,6 +966,14 @@
     else syncControls();
   });
   bindChoice('response', editPlan);
+  $('restriction').addEventListener('click', () => {
+    if (!s.airspace || s.finished) return;
+    s.setRestriction(!s.airspace.closed);
+    // Include unsuccessful attempts in the report and the event stream.
+    record();
+    syncControls();
+    paint();
+  });
   $('partition').addEventListener('click', () => {
     if (!s.mesh || !s.setPartition(!s.mesh.split)) return;
     record();
@@ -907,7 +987,7 @@
     $('battery').value = $('scenario').value === 'recharge' ? 'limited' : 'mixed';
     editPlan();
   });
-  for (const id of ['autoFail','autoBlackout','battery','target','ports','hiveMode','policy','autoSurge']) {
+  for (const id of ['autoFail','autoBlackout','battery','target','ports','hiveMode','environment','policy','autoSurge']) {
     $(id).addEventListener('change',editPlan);
   }
   for (const button of $$('[data-need]')) button.addEventListener('click', () => {
@@ -1117,6 +1197,16 @@
           return row;
         }));
       }
+      if (s.airspace) {
+        const a = s.airspace;
+        text('airSummary',$('environment').selectedOptions[0].textContent + ' · ' + $('airState').textContent +
+          ' · ' + windInfo(a.wind));
+        text('airDistance',decimal(a.distance) + ' br');
+        text('airEnergy',decimal(a.energy) + ' puan');
+        text('airViolations',a.violations);
+        text('airStats',a.detours + ' dolaylı rota · ' + a.rerouted +
+          ' rota değişikliği · Pil tüketimi, tüm robotların harcadığı yüzde puanlarının toplamıdır.');
+      }
       text('portUsage',op.docks.length + ' / ' + (op.activePorts ?? op.ports));
       text('peakQueue',op.peakQueue + ' robot');
       text('maxWait',op.started ? decimal(op.maxWait) + ' sn' : '—');
@@ -1142,6 +1232,7 @@
       cell.textContent = (d.state === 'loading' ? 'Yüklemede · ' : '') + (labels || service[d.state] || (s.discovery &&
         (discoveryState(d) || (d.state === 'done' && 'Teslim edildi'))) ||
         (s.charging && d.state === 'done' ? (d.target ? 'Teslim edildi' : 'Göreve hazır') : '—'));
+      if (d.staged && (labels || service[d.state])) cell.textContent = 'Kalkış bekliyor · ' + cell.textContent;
       if (s.hubs && d.hubId) cell.textContent = 'K' + d.hubId + ' · ' + cell.textContent;
       if (d.role === 'scout' && d.state !== 'failed') cell.textContent = d.target + ' · ' + cell.textContent;
       if (d.charges || d.sorties) {
@@ -1203,8 +1294,9 @@
 
   // Long operations produce thousands of events. Page the snapshot in the
   // dialog while leaving every event available in the CSV.
-  const hubChanges = new Set(['hubDown','hubUp','reassigned','diverted']);
+  const hubChanges = new Set(['hubDown','hubUp','hubRejected','reassigned','diverted']);
   const meshEvents = new Set(['split','merged','localWave','localReport','syncWait']);
+  const airEvents = new Set(['zoneClosed','zoneOpened','zoneRejected','hubRejected','rerouted','wind']);
   const hubEvents = new Set([...hubChanges,'returnPlan','returning','home','waiting','charging','chargeResumed','charged','loading']);
   const rescueEvents = new Set(['failed','skippedFailure','pending','handover','pickup','recovered',
     'replacement','resumed','stranded']);
@@ -1243,11 +1335,12 @@
     const group = $('eventGroup').value;
     eventRows = s.events.filter(e => {
       if (!s.operation || group === 'all') return true;
+      if (group === 'air') return airEvents.has(e.type) || (e.type === 'stranded' && e.reason === 'noRoute');
       if (group === 'mesh') return meshEvents.has(e.type);
       if (group === 'switches') return hubChanges.has(e.type);
       if (group === 'hub') return hubEvents.has(e.type);
       if (group === 'rescue') return rescueEvents.has(e.type);
-      return !hubEvents.has(e.type) && e.type !== 'delivered' && e.type !== 'sortie';
+      return !airEvents.has(e.type) && !hubEvents.has(e.type) && e.type !== 'delivered' && e.type !== 'sortie';
     }).reverse();
     historyPage(0);
   }
@@ -1288,7 +1381,7 @@
     text('ledgerStats',clock(s.time) + ' · ' + s.stats.delivered + '/' + (objective() || '—') +
       ' teslim · ' + s.stats.handovers + ' ' + action +
       (s.discovery ? '' : ' · İlk dağıtımda ' + initialBids + ' teklif'));
-    $('eventGroup').value = meshActive() ? 'mesh' : s.drill === 'hub' ? 'switches' :
+    $('eventGroup').value = s.airspace ? 'air' : meshActive() ? 'mesh' : s.drill === 'hub' ? 'switches' :
       s.operation && s.drill !== 'none' ? 'rescue' : 'mission';
     filterHistory();
     taskRows = s.tasks.slice().sort((a,b) => (b.status === 'open') - (a.status === 'open') ||
@@ -1391,6 +1484,7 @@
       (s.hubs ? ';kovan_modu;acik_sarj_noktasi;yeniden_atama;zorunlu_rota_degisimi' +
         s.hubs.map(h => ['acik','kapasite','sarjda','sira','park','kalkis','teslim','dolum']
           .map(key => ';K' + h.id + '_' + key).join('')).join('') : '') +
+      (s.airspace ? ';' + airColumns.join(';') : '') +
       (meshActive() ? ';' + meshColumns.join(';') : '');
     const lines = samples.slice();
     if (lines.at(-1)[3] !== decimal(s.time)) lines.push(sampleRow());
@@ -1399,6 +1493,7 @@
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob(['\ufeff',csv], {type:'text/csv;charset=utf-8'}));
     link.download = 'HiveFlow-' + s.scenario + '-' + count + '-' + s.mode +
+      (s.airspace ? '-' + s.airspace.mode : '') +
       (s.hubs ? '-' + s.hiveMode : '') + (s.operation && s.drill !== 'none' ? '-' + s.drill : '') +
       (meshActive() && s.drill !== 'partition' ? '-partition' : '') + '.csv';
     link.click();

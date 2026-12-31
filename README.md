@@ -6,6 +6,21 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında, tek düzlemde hareket eden robotları kullanıyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 1.1 · Uçuş sırasında bir bölge kapanırsa
+
+**Arıza deneyi → Değişken hava sahası** seç ve **Başlat** düğmesine bas. Robotlar üç temsili binanın çevresinden uçar. Rüzgâr her sekiz saniyede değişir. R1 bölgesi 17. saniyede kapanınca yedi, 55. saniyede açılınca beş rota değişir. **Görevler → Hava sahası** ekranında etkilenen robotları ve tüketilen pili inceleyebilirsin.
+
+| 100 robot, 1.000 kapsül, 12 şarj noktası | Son teslim | Operasyon sonu | Filo tüketimi |
+|---|---:|---:|---:|
+| Açık arazi | 716,50 sn | 754,67 sn | 28.851,96 puan |
+| Binalar | 772,80 sn | 806,37 sn | 28.957,32 puan |
+| Binalar ve rüzgâr | 761,07 sn | 791,47 sn | 29.160,29 puan |
+| Binalar, rüzgâr ve geçici R1 kısıtlaması | 779,27 sn | 810,73 sn | 29.240,84 puan |
+
+**Standart plan → Sürekli operasyon → Hava sahası** menüsünden koşulları kendin seçebilirsin. Uçuş sırasında **R1’i kapat** düğmesini kullan. Bölge doluysa veya uygun rota bulunamazsa değişiklik reddedilir ve nedeni gösterilir. Varsayılan **Kapalı** seçeneği eski deneyleri korur. Diğer üç seçenek ortak bir zamanlama yöntemi kullanır.
+
+[Hava sahası modeli, deney koşulları ve sekiz karşılaştırma](docs/hava-sahasi.md)
+
 ## 1.0 · Kovanlar arasındaki bağlantı kesilirse
 
 **K1 ve K2’nin göremediği 10 yeni gıda talebi ne olacak?** K3 raporu yerel kaydına alır. Her kovan kendi robotlarına görev verir. Bağlantı kurulduğunda üçü de aynı görevleri ve teslimatları görür.
@@ -204,6 +219,7 @@ HTML, CSS ve JavaScript ile çalışır. Test ve derleme için Node.js 20 veya �
 
 ```sh
 node --test
+node scripts/airspace-sweep.js
 node scripts/partition-sweep.js
 node scripts/hive-sweep.js
 node scripts/resilience.js
@@ -221,6 +237,7 @@ node scripts/build.js
 ```
 
 - Testler görev paylaşımını, yoğunluk ölçümünü, fren sonrası toparlanmayı ve teslimatları kontrol eder. 48 referans koşusunda iki adım arasındaki en küçük mesafe bağımsız olarak da hesaplanır.
+- Hava sahası taramasında iki filo ve dört koşul karşılaştırılır. Sekiz koşuda 4.400 farklı teslimat kaydı doğrulandı. Simülatör temas veya engel ihlali kaydetmedi.
 - Kovanlar arası iletişim taraması, bağlı çalışma ile üç kesinti düzenini karşılaştırır. 12 koşuda 8.400 teslimat tamamlandı. Çift teslim veya temas adımı görülmedi.
 - Çoklu kovan taraması aynı toplam kapasiteyle iki dönüş kuralını ve K2 kesintisini sınar. 13 koşuda 10.300 teslimat ve sıfır temas adımı kaydedildi. Her görev kimliği kendi koşusunda yalnızca bir kez teslim edildi.
 - Sürekli operasyon taraması dört filo boyutunu, dört şarj düzenini ve 1.000 kapsüllük iki koşuyu kapsar. Görev kimlikleri, teslimatlar, dönüşler, şarj sırası ve bekleme süreleri olay kayıtlarıyla karşılaştırılır.

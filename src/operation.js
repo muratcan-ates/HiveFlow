@@ -6,6 +6,7 @@
   const network = node ? require('./network.js') : globalThis.HiveNetwork;
   const relay = node ? require('./relay.js') : globalThis.HiveRelay;
   const hubs = node ? require('./hubs.js') : globalThis.HiveHubs;
+  const traffic = node ? require('./traffic.js') : globalThis.HiveTraffic;
   const LOAD_TIME = 2;
   const RETURN_TIME = 22;
   const MIN_START = 85;
@@ -104,6 +105,21 @@
     if (s.finished || !Number.isInteger(id) || typeof online !== 'boolean') return false;
     const h = s.hubs[id-1];
     if (!h || h.online === online || (!online && !s.hubs.some(k => k !== h && k.online))) return false;
+    // Try the diversion on a snapshot before changing queues, task ownership
+    // or radio journals. Keep the reservations of all other flights intact.
+    let routes;
+    const affected = s.drones.filter(d => d.state === 'returning' && d.hubId === id);
+    if (s.airspace && !online && affected.length) {
+      const preview = {...s, hubs:s.hubs.map(k => k === h ? {...k, online:false} : k)};
+      routes = hubs.plan(preview,affected);
+      const reason = routes ? traffic.checkReturn(preview,routes) : 'energy';
+      if (reason) {
+        s.airspace.lastError = reason;
+        log(s,'hubRejected',null,{hubId:id,reason});
+        return false;
+      }
+    }
+    if (s.airspace) s.airspace.lastError = null;
     h.online = online;
     s.operation.activePorts += online ? h.ports : -h.ports;
     if (online) {
@@ -124,8 +140,8 @@
       return true;
     }
     const ground = s.drones.filter(d => d.hubId === id && d.role === 'carrier' &&
-      (d.state === 'loading' || (d.state === 'done' && !d.target)));
-    log(s,'hubDown',null,{hubId:id,amount:ground.filter(d => d.state === 'loading').length});
+      (d.state === 'loading' || (d.pendingDeparture && d.state === 'flight') || (d.state === 'done' && !d.target)));
+    log(s,'hubDown',null,{hubId:id,amount:ground.filter(d => d.taskId != null).length});
     // Retain progress, and place interrupted sessions before the waiting line
     // at restoration. The other sites never borrow the failed site's ports.
     h.parked.push(...h.docks,...h.queue,...ground.map(d => d.id));
@@ -144,8 +160,10 @@
       d.state = 'parked';
     }
     fill(s);
-    const returning = s.drones.filter(d => d.state === 'returning');
-    if (returning.some(d => d.hubId === id)) startReturn(s,returning,true);
+    if (affected.length) {
+      const returning = routes ? affected : s.drones.filter(d => d.state === 'returning');
+      startReturn(s,returning,true,routes);
+    }
     return true;
   }
 
@@ -155,11 +173,20 @@
   }
 
   function depart(s,d,task) {
+    if (s.airspace) {
+      // The task has a reservation but is still grounded until its first tick.
+      d.pendingDeparture = true;
+      if (s.mesh?.split) s.mesh.write(d.hubId,task);
+    } else leave(s,d,task);
+  }
+
+  function leave(s,d,task) {
+    if (s.airspace) d.pendingDeparture = false;
     const recovery = task.transfers > 0;
     const reload = !recovery && d.sorties > 0;
     if (s.hubs) {
       assignHub(s,d,task);
-      if (s.mesh?.split) s.mesh.write(d.hubId,task);
+      if (s.mesh?.split && !s.airspace) s.mesh.write(d.hubId,task);
       site(s,d).departures++;
     }
     if (reload) s.operation.reloads++;
@@ -208,10 +235,10 @@
 
   // Plan the cohort atomically. A diversion starts from the true position,
   // including for members whose pad changes when crossing paths are untangled.
-  function startReturn(s,group,reroute=false) {
+  function startReturn(s,group,reroute=false,preset) {
     const op = s.operation;
     if (s.hubs) {
-      const routes = hubs.plan(s,group);
+      const routes = preset ?? hubs.plan(s,group);
       if (!routes) {
         s.finished = s.stranded = true;
         s.endReason = 'noHub';
@@ -281,7 +308,7 @@
     if (s.hubs) {
       for (const h of s.hubs) if (h.online && charge(s,h,dt)) changed = true;
     } else changed = charge(s,op,dt);
-    if (op.returnAt !== null && s.time+1e-9 >= op.returnAt+op.returnDuration) {
+    if (op.returnAt !== null && (s.airspace || s.time+1e-9 >= op.returnAt+op.returnDuration)) {
       let flying = false;
       for (const d of s.drones) {
         if (d.state !== 'returning') continue;
@@ -318,7 +345,7 @@
     return s.drones.some(d => d.state === 'flight');
   }
 
-  const api = { attach, prepare, remove, setHub, assignHub, load, delivered, returnMove, advance, busy, recover };
+  const api = { attach, prepare, remove, setHub, assignHub, load, leave, delivered, returnMove, advance, busy, recover };
   if (node) module.exports = api;
   else globalThis.HiveOperation = api;
 })();

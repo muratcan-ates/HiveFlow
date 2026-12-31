@@ -16,7 +16,9 @@
     ? require('./hubs.js') : globalThis.HiveHubs;
   const mesh = typeof module !== 'undefined' && module.exports
     ? require('./mesh.js') : globalThis.HiveMesh;
-  const active = d => d.state === 'flight' || d.state === 'drop' || d.state === 'returning' || d.state === 'scouting';
+  const traffic = typeof module !== 'undefined' && module.exports
+    ? require('./traffic.js') : globalThis.HiveTraffic;
+  const active = d => !d.staged && (d.state === 'flight' || d.state === 'drop' || d.state === 'returning' || d.state === 'scouting');
   const DT = 1 / 30;
   const RADIUS = 6;
   const SENSE = 55;
@@ -339,7 +341,9 @@
       m.x = m.y = m.dx = m.dy = m.brake = m.risk = 0;
       m.avoiding = false;
       m.heldBy = null;
-      if (s.operation && d.state === 'returning') {
+      if (s.airspace) {
+        traffic.move(s,d,m);
+      } else if (s.operation && d.state === 'returning') {
         operation.returnMove(s,d,m);
       } else if (d.state === 'scouting' || d.state === 'returning' || (recovery && d.state === 'flight')) {
         // Fly exactly to the released pod, then exactly to its reserved pad.
@@ -360,20 +364,27 @@
     }
     // A reserved recovery leg uses its agreed path. The independent guard
     // remains active for both recovery and first-wave flights.
-    if (!recovery) {
+    if (!recovery && !s.airspace) {
       if (s.mode === 'fixed') fixedSteer(s.drones, moves, controls);
       if (s.mode === 'density') densitySteer(s.drones, moves, controls, s.densityOverride);
     }
     if (s.disruption) limit(s, moves);
     guard(s, moves);
+    if (s.airspace && s.drones.some((d,i)=>active(d) && !traffic.valid(s,d,moves[i]))) return;
     let held = 0;
     s.drones.forEach((d, i) => {
       const m = moves[i];
       const nextProgress = d.state === 'drop'
         ? Math.min(1, d.progress + DT / (2 + (d.id % 5) * 0.25)) : d.progress;
+      if (d.pendingDeparture && !d.staged) operation.leave(s,d,s.tasks[d.taskId-1]);
+      const charge = d.battery;
       if (s.net && active(d) && !network.spend(d, m, nextProgress - d.progress)) {
         relay.fail(s, d.id, 'battery');
         return;
+      }
+      if (s.airspace && active(d)) {
+        s.airspace.distance += Math.hypot(m.x,m.y);
+        s.airspace.energy += charge-d.battery;
       }
       d.heldBy = m.heldBy ?? null;
       d.held = d.heldBy !== null;
@@ -391,9 +402,9 @@
       if (d.state === 'scouting' && dist2(d,d.slot) < 1e-12) {
         d.state = 'watch';
         d.vx = d.vy = 0;
-      } else if (d.state === 'flight' && index === frames.length - 1) {
+      } else if (d.state === 'flight' && !d.staged && (s.airspace || index === frames.length - 1)) {
         const goal = d.leg === 'pickup' ? s.tasks[d.taskId - 1].pickup : d.slot;
-        if (dist2(d, goal) < (recovery ? 1e-12 : 1)) {
+        if (dist2(d, goal) < (recovery || s.airspace ? 1e-12 : 1)) {
           if (s.tasks) relay.arrive(s, d);
           else d.state = 'drop';
         }
@@ -438,16 +449,20 @@
   // runs. Defaults are fixed so an unrelated control cannot change a drill.
   function create(options = {}) {
     const { drill = 'none' } = options;
-    if (!['none','handover','scout','hub','partition'].includes(drill)) throw new RangeError('Unknown drill');
+    if (!['none','handover','scout','hub','partition','weather'].includes(drill)) throw new RangeError('Unknown drill');
     const { count = 36, scenario = 'balanced', adaptive, mode:requestedMode,
       densityOverride = null, autoFail = true, autoOutage = true,
-      policy = 'dance', autoSurge = true, target = 100, ports = 12, hiveMode = 'single',
-      power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : ['hub','partition'].includes(drill) ? {
+      policy = 'dance', environment = 'off', autoSurge = true, target = 100, ports = 12, hiveMode = 'single',
+      power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : ['hub','partition','weather'].includes(drill) ? {
+        environment:drill === 'weather' ? 'wind' : 'off',
         scenario:'continuous', hiveMode:'smart', policy:'fairDance', autoFail:drill === 'partition',
       } : {
         scenario:'continuous', count:12, power:'full', autoFail:drill === 'handover',
         autoOutage:false, autoSurge:false,
       };
+    if (environment !== 'off' && (scenario !== 'continuous' || !['clear','urban','wind'].includes(environment))) {
+      throw new RangeError('Airspace controls require continuous service and a valid environment');
+    }
     if (hiveMode !== 'single' && (scenario !== 'continuous' || !['nearest','smart'].includes(hiveMode))) {
       throw new RangeError('Multiple hives require continuous service and a valid return policy');
     }
@@ -509,6 +524,8 @@
           remainder -= DT;
           s.time = ++ticks * DT;
           tick(s, frames, controls, survey, moves, remainder < DT - 1e-10);
+          if (s.airspace) traffic.prepare(s);
+          if (drill === 'weather' && (s.time === 17 || s.time === 55)) s.setRestriction(s.time === 17);
           if (drill === 'partition' && (s.time === 12 || s.time === 150)) s.setPartition(s.time === 12);
           // A manual split may exhaust all local work. Stop here instead
           // of consuming the remaining batch or timing out during the pause.
@@ -542,6 +559,7 @@
         };
         s.setHub = (id,online) => {
           if (!operation.setHub(s,id,online)) return false;
+          if (s.airspace) traffic.prepare(s);
           network.refresh(s);
           survey.sync();
           sense(s.drones);
@@ -550,9 +568,11 @@
       }
       if (connected) network.attach(s, power, autoOutage);
       if (s.operation) operation.prepare(s);
+      if (environment !== 'off') traffic.attach(s,environment);
       if (scenario === 'recharge') charging.attach(s);
       s.fail = id => {
         if (!relay.fail(s, id)) return false;
+        if (s.airspace) traffic.forget(s.drones[id-1]);
         if (s.charging) charging.remove(s,id);
         if (s.operation) operation.remove(s,id);
         if (s.net) network.refresh(s);

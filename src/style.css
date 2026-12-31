@@ -694,8 +694,8 @@ button:disabled,select:disabled{cursor:default}
 }
 
 /* Each hive has an independent charging queue. */
-#hiveChoice{margin-bottom:9px}
-#hiveMode{font-size:14px;height:35px;padding-inline:10px 27px;color:var(--white)}
+#hiveChoice,#environmentChoice{margin-bottom:9px}
+#hiveMode,#environment{font-size:14px;height:35px;padding-inline:10px 27px;color:var(--white)}
 #hubBar{padding:8px 16px 11px;background:#0c1a30;border-top:1px solid var(--line)}
 .hubStats{display:flex;align-items:center;gap:18px;font-size:13px;color:#bed0e9;margin-bottom:7px}
 .hubStats strong{margin-right:auto;color:var(--white)}
@@ -733,4 +733,61 @@ button:disabled,select:disabled{cursor:default}
   .large.awaiting #hubBar{display:block;padding-block:4px}
   .large.awaiting #hubControls,.large.awaiting .hubStats{display:none}
   .large.awaiting #meshBar{margin:0;padding-bottom:0;border:0}
+}
+
+/* Airspace controls follow playback and remain available on the expanded map. */
+#airBar{display:grid;grid-template-columns:1fr auto auto auto;gap:7px 22px;align-items:center;padding:8px 16px;color:#bed0e9;background:#0e2035;border-top:1px solid #2b435e;font-size:13px}
+#airBar b{color:var(--white);margin-left:3px}
+.airspace+aside .responses button:first-child{flex:1}
+#airState,#windGauge{display:flex;align-items:center;gap:6px}
+#airState{color:var(--mint);font-size:14px}
+#airState::before{content:"";width:11px;height:16px;margin-right:4px;border:1.5px dashed currentColor;border-radius:2px}
+#airBar.closed #airState,#airError{color:#ffa3a0}
+#airBar.closed #airState::before{border-style:solid;background:repeating-linear-gradient(-45deg,#ff787740 0 3px,#ff7877bb 3px 4px)}
+#windGauge{padding-right:5px}
+#windGauge svg{color:#94d4ff}
+#windArrow{stroke-width:2.5}
+#airBar #reroutes{color:var(--mint)}
+#airError{grid-column:1/-1}
+#restriction{min-width:106px;min-height:35px;font-size:13px;color:#cce5ff;border:1px solid #416385;background:#102641}
+#restriction:enabled:hover{background:#1c3854}
+#airBar.closed #restriction{color:#91fbdc;border-color:#42977f;background:#133936}
+#airBar.closed #restriction:enabled:hover{background:#21514b}
+#restriction:disabled{cursor:default;opacity:.6}
+@media(max-width:1080px){
+  #airBar{column-gap:12px;padding-inline:10px}
+}
+@media(max-width:640px){
+  #airBar{grid-template-columns:1fr auto;font-size:12px;row-gap:4px}
+  #airState,#restriction{font-size:13px}
+  #restriction{grid-area:1/2;min-height:38px}
+  #windGauge{gap:4px}
+  #airBar span:has(#reroutes){justify-self:end}
+}
+@media(max-width:369px){
+  #environment{font-size:13px;padding-left:7px}
+  #airBar{column-gap:5px}
+  #windGauge svg:first-child{display:none}
+}
+@media(max-height:470px) and (orientation:landscape){
+  .large #airBar{padding-block:3px}
+  .large #restriction{min-height:30px}
+}
+
+/* Leave space for the full flight plane, including a rejected-change alert. */
+.large.airspace #networkBar,.large.airspace #scoutBar,.large.airspace #relayLog{display:none}
+@media(max-height:760px),(orientation:landscape){
+  .large.airspace #operationBar,.large.airspace #faultControls{display:none}
+}
+@media(min-width:980px) and (min-height:651px){
+  .large.airspace #hubBar{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:18px;padding-block:6px}
+  .large.airspace #meshBar{padding:0;margin:0;border:0}
+  .large.airspace .hubStats,.large.airspace #meshCounts,.large.airspace #hubControls>div>span{display:none}
+  .large.airspace #hubControls>div{padding-block:3px}
+}
+@media(min-width:470px) and (max-height:470px) and (orientation:landscape){
+  .large.airspace #toEnd{flex:0 1 auto}
+  .large.airspace #airBar{grid-template-columns:1fr auto auto auto;column-gap:7px}
+  .large.airspace #restriction{grid-area:auto;min-width:90px;padding-inline:6px}
+  .large.airspace .legend,.large.airspace #windGauge svg:first-child{display:none}
 }

@@ -7,6 +7,8 @@
   <title>HiveFlow · Afet yardım simülasyonu</title>
   <link rel="icon" href="assets/HiveFlow.svg">
   <link rel="stylesheet" href="src/style.css">
+  <script defer src="src/airspace.js"></script>
+  <script defer src="src/traffic.js"></script>
   <script defer src="src/auction.js"></script>
   <script defer src="src/radio.js"></script>
   <script defer src="src/journal.js"></script>
@@ -36,6 +38,7 @@
     <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4V9M15 20H20V15M15 4H20V9M9 20H4V15"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M5 5 19 19M5 19 19 5"/></symbol>
     <symbol id="i-flight" viewBox="0 0 24 24"><path d="M3 12 21 3 12 21 10 14 3 12ZM10 14 21 3"/></symbol>
+    <symbol id="i-wind" viewBox="0 0 24 24"><path d="M3 8H12A3 3 0 1 0 9 5M2 12H19A3 3 0 1 0 16 9M5 16H14A3 3 0 1 1 11 19"/></symbol>
     <symbol id="i-distance" viewBox="0 0 24 24"><path d="M2 4V20M22 4V20M5 12H19M9 8 5 12 9 16M15 8 19 12 15 16"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 21 6C21 14 19 19 12 22 5 19 3 14 3 6Z M8 12 11 15 16 9"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9 12 15 18 9"/></symbol>
@@ -51,7 +54,7 @@
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v1.0.0</span>
+      <span class="version">v1.1.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -69,6 +72,7 @@
           <label for="drill"><svg aria-hidden="true"><use href="#i-transfer"/></svg>Arıza deneyi</label>
           <div class="select"><select id="drill" aria-describedby="drillHint" autocomplete="off">
             <option value="none">Standart plan</option>
+            <option value="weather">Değişken hava sahası</option>
             <option value="partition">Kovanlar arası kesinti</option>
             <option value="hub">Kovan arızası</option>
             <option value="handover">Kapsül devri</option>
@@ -89,7 +93,7 @@
           <div id="layerPanel" hidden>
             <label id="radioChoice" hidden><input type="checkbox" checked id="radioLayer">İletişim ağı</label>
             <label><input type="checkbox" checked id="density">Komşu yoğunluğu</label>
-            <label><input type="checkbox" checked id="routes">Görev hatları</label>
+            <label><input type="checkbox" checked id="routes"><span id="routesLabel">Görev hatları</span></label>
             <label><input type="checkbox" checked id="trails">Uçuş izleri</label>
             <label><input type="checkbox" id="separation">Temas sınırları</label>
           </div>
@@ -104,6 +108,18 @@
           </div>
           <div id="tooltip" hidden><strong id="tipName"></strong><div id="tipDetails"></div><div id="tipStops"></div></div>
         </div>
+        <section id="airBar" aria-label="Hava sahası" hidden>
+          <strong id="airState" role="status"></strong>
+          <span id="windGauge" title="Ok, rüzgârın estiği yönü gösterir">
+            <svg aria-hidden="true"><use href="#i-wind"/></svg>Rüzgâr
+            <b id="windValue"></b>
+            <svg aria-hidden="true" id="windArrow" viewBox="0 0 24 24"><path d="M3 12H21L14 5M21 12L14 19"/></svg>
+            <span class="sr-only" id="windDirection"></span>
+          </span>
+          <span title="R1 değiştiğinde yeniden planlanan uçuşlar">Yeni rota <b id="reroutes">0</b></span>
+          <button id="restriction" aria-describedby="airState airError">R1’i kapat</button>
+          <span id="airError" role="alert" hidden></span>
+        </section>
         <section id="hubBar" aria-label="Kovan yönetimi" hidden>
           <div id="meshBar">
             <strong><svg aria-hidden="true"><use href="#i-mesh"/></svg><span id="meshState" role="status">Kovanlar bağlı</span></strong>
@@ -239,6 +255,15 @@
               <option value="single">Tek kovan</option>
             </select><svg><use href="#i-chevron"/></svg></div>
           </div>
+          <div id="environmentChoice" class="policyRow" hidden>
+            <label for="environment">Hava sahası</label>
+            <div class="select"><select id="environment">
+              <option value="off" selected>Kapalı</option>
+              <option value="clear">Açık arazi</option>
+              <option value="urban">Binalar</option>
+              <option value="wind">Binalar ve rüzgâr</option>
+            </select><svg><use href="#i-chevron"/></svg></div>
+          </div>
           <div id="operationControls" hidden>
             <div>
               <label for="target">Kapsül hedefi</label>
@@ -304,6 +329,16 @@
         <p id="networkSummary"></p>
         <p id="chargeSummary" hidden></p>
         <div id="operationReport" hidden>
+          <section id="airReport" aria-labelledby="airTitle" hidden>
+            <h3 id="airTitle">Hava sahası ve uçuş rotaları</h3>
+            <p id="airSummary"></p>
+            <dl>
+              <div><dt>Toplam yol</dt><dd id="airDistance"></dd></div>
+              <div><dt>Pil tüketimi</dt><dd id="airEnergy"></dd></div>
+              <div><dt>Saha ihlali</dt><dd id="airViolations"></dd></div>
+            </dl>
+            <p id="airStats"></p>
+          </section>
           <section id="hubReport" hidden>
             <div id="meshReport" hidden>
               <h3 id="meshHeading">Kovan kayıtları</h3>
@@ -369,6 +404,7 @@
         <div class="select"><select id="eventGroup">
           <option value="mission">Keşif ve görev</option>
           <option value="rescue">Devir ve roller</option>
+          <option id="airFilter" value="air" hidden>Hava sahası</option>
           <option id="meshFilter" value="mesh" hidden>Kovan bağlantısı</option>
           <option id="switchFilter" value="switches" hidden>Kovan arızaları</option>
           <option value="hub">Kovan işlemleri</option>
@@ -415,8 +451,13 @@
       <h3>Üç kovanla çalışma</h3>
       <p><b>Kovan düzeni</b> menüsünden dönüş yöntemini seç. <b>En yakın</b> modunda ilk tercih, pilde %8 pay bırakan en yakın açık kovandır. <b>Akıllı dönüş</b> şarj sırasını da hesaba katar. İki planı tüm grubun dönüş ve dolum süresine göre karşılaştırır. Kesişmeleri azaltmak için robotlar iniş yerlerini takas edebilir. Şarj noktaları üç kovana paylaştırılır. Tek şarj noktasından üç kovana geçersen toplam sayı 12 olur. Kovanlar ayrı konumlardadır ve kendi şarj sıraları vardır.</p>
       <p>Haritanın altında bir kovan için <b>Kapat</b> düğmesine bas. Yerdeki robotlar kovan açılana kadar orada bekler. Yarım kalan yüklemelere sonraki atamada öncelik verilir. Yarım kalan şarj, kovan açılınca kaldığı yerden sürer. Dönüşteki robotlar uygun açık bir kovana yönelir. <b>Aç</b> ile kovanı yeniden kullanıma alabilirsin. En az bir kovan açık kalır. <b>Görevler</b> ekranında kovan başına teslim ve şarj sayılarını görebilirsin.</p>
+      <h3>Hava sahası ve uçuş rotaları</h3>
+      <p><b>Sürekli operasyon</b> içinde <b>Hava sahası</b> menüsünü aç. <b>Açık arazi</b> engelsiz uçuşu, <b>Binalar</b> gri blokların çevresinden geçen rotaları gösterir. <b>Binalar ve rüzgâr</b> seçeneğinde rüzgâr sekiz saniyede bir değişir. Ok, rüzgârın estiği yönü gösterir. Hız, saniyedeki harita birimiyle ölçülür.</p>
+      <p>Bu üç seçenekte robotlar aynı noktadan farklı anlarda geçmek için kalkışlarını zamanlar. <b>Ek uçuş aralığı</b> ayarı, planlamada kullanılan 12,1 birimlik mesafeye eklenir. Sarı duraklatma simgesi, kalkış sırası bekleyen robotu gösterir. Hava sahasını kapattığında robotlar yeniden yakın komşularına göre tepki verir.</p>
+      <p><b>Uçuş rotaları</b> katmanında bir robot seç. Çizgi, robotun sıradaki dönüş noktalarını izler. <b>R1’i kapat</b> ile işaretli alanı uçuşa kapatabilirsin. Kovanlar etkilenen rotaları yeniden hesaplar. Robot merkezleriyle engeller arasında 8 birim pay kalır. Alan doluysa, trafik çakışıyorsa veya pil yetmiyorsa kısıtlama uygulanmaz. Aynı kontrol, dönüşteki robotlar varken bir kovanı kapatmak istediğinde de yapılır. Biraz sonra yeniden dene.</p>
       <h3>Arıza deneyi</h3>
       <p>Haritanın üzerindeki menüden bir deney seç. <b>Sonuca git</b> ile hızlandır ve <b>Görevler</b> ekranında olayları izle. <b>Standart plan</b> önceki ayarlarına döner.</p>
+      <p><b>Değişken hava sahası</b> deneyinde R1, 17. saniyede kapanır ve 55. saniyede açılır. <b>Görevler → Hava sahası</b> filtresinde hangi robotların yön değiştirdiğini görebilirsin. Toplam yol ve pil tüketimi tüm filoya aittir. Pil hesabına rüzgâra karşı yön düzeltme ve kapsül bırakma dahildir. Kalkış ve bekleme için enerji harcanmaz.</p>
       <p><b>Kovanlar arası kesinti</b> deneyinde 12. saniyede üç kovanın birbiriyle iletişimi kesilir. Kovanlar kendi robotlarıyla haberleşebilir. Her görevi yalnız bir kovan yönetir. 150. saniyede kayıtlar eşitlenir. <b>Görevler → Kovan bağlantısı</b> filtresinden yerel atamaları ve kovanlara ulaşan raporları izle.</p>
       <p><b>Bağlantıyı kes</b> düğmesiyle aynı durumu istediğin anda başlatabilirsin. Haritada sarı kesikli halkalar yerel çalışan kovanları gösterir. <b>Kayıt farkı</b>, henüz diğer kovanlara iletilmemiş farklı görev sayısıdır. <b>Yerel teslim</b>, tüm kesintiler boyunca tamamlanan teslimatları sayar. Harita ve genel sayaçlar bütün sürüyü gösterir. Yerel çalışma durursa <b>Yeniden bağla</b> ile kayıtları birleştir, ardından <b>Devam</b> düğmesine bas.</p>
       <p><b>Kovan arızası</b> deneyinde 36 robot, 100 kapsül ve 12 şarj noktası vardır. Yükleme sırasında 15. saniyede K2 kapanır, 105. saniyede açılır. <b>Kovan arızaları</b> filtresinden yeniden atamaları incele. Bir dönüş rotasının değişmesini görmek için taşıyıcılar dönüşteyken hedef kovanı elle kapat.</p>

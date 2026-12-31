@@ -90,11 +90,11 @@
   function withdraw(s, d, state) {
     // A pod still on the loading pad needs another carrier, not a pickup
     // flight. Keep the original task ID and return it to the waiting list.
-    if (d.state === 'loading') {
+    if (d.state === 'loading' || (d.state === 'flight' && d.pendingDeparture && d.leg === 'deliver')) {
       const task = taskOf(s,d.taskId);
       Object.assign(task,{owner:null, originalOwner:null, status:'waiting', wave:null, slot:null});
       if (s.mesh?.split) s.mesh.write(d.hubId,task);
-      d.taskId = null;
+      d.taskId = d.leg = null;
     }
     // Before pickup the pod is still at its original position. Afterwards the
     // new carrier has it, including during an interrupted, unconfirmed drop.
@@ -144,7 +144,7 @@
     if (s.autoFail && s.time === (s.discovery ? 20 : 8)) {
       let front = null;
       for (const d of s.drones) {
-        if (d.state === 'flight' && (!front || d.x > front.x)) front = d;
+        if (d.state === 'flight' && !d.staged && (!front || d.x > front.x)) front = d;
       }
       if (front) s.fail(front.id);
       else if (s.discovery) s.events.push({ type:'skippedFailure', time:s.time, robotId:null,
@@ -217,7 +217,7 @@
       if (d.state !== 'done' || !d.queue.length) continue;
       const task = taskOf(s, d.queue[0]);
       // Detours during the first flight may have changed the estimate.
-      if (s.net && !network.canLaunch(d, task)) {
+      if (s.net && !network.canLaunch(d, task, s)) {
         d.queue.shift();
         release(s, task, d);
         continue;

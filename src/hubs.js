@@ -3,11 +3,15 @@
   'use strict';
   const { travelCost } = typeof module !== 'undefined' && module.exports
     ? require('./network.js') : globalThis.HiveNetwork;
+  const { quote } = typeof module !== 'undefined' && module.exports
+    ? require('./traffic.js') : globalThis.HiveTraffic;
   const centers = [{ x:125, y:300 }, { x:450, y:145 }, { x:450, y:455 }];
   const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
   const duration = length => Math.max(1,Math.ceil(length/32*30)/30);
   const key = p => p.x+','+p.y;
-  const reachable = (d,p,reserve) => d.battery-travelCost(d,p) >= reserve;
+  // Preserve the dispatch heuristic for comparable trials. Check the actual
+  // route and wind forecast before offering or swapping a landing pad.
+  const reachable = (s,d,p) => d.battery-(s.airspace ? quote(s,d,p).cost : travelCost(d,p)) >= s.net.reserve;
 
   function create(ports,lattice) {
     if (!Number.isInteger(ports) || ports < 3 || ports > 24) {
@@ -37,7 +41,7 @@
   function option(s,d,site) {
     // Pads are ordered from the innermost lattice shell outwards. A robot
     // low on energy may still reach a pad on the near edge of a live hive.
-    const index = site.pads.findIndex(p => reachable(d,p,s.net.reserve));
+    const index = site.pads.findIndex(p => reachable(s,d,p));
     if (index === -1) return null;
     const length = distance(d,site.pads[index]);
     const next = Math.min(...site.free);
@@ -49,16 +53,16 @@
   // The last reachable pad may have gone to a robot with other options.
   // Only in that case, try an augmenting path through the tentative plan.
   // No partial assignments reach the operation if the matching fails.
-  function repair(priority,sites,routes,reserve) {
+  function repair(s,priority,sites,routes) {
     const free = sites.flatMap(site => site.pads.map(pad => ({ pad, hubId:site.hub.id })));
     function place(robot,seen) {
-      const i = free.findIndex(r => reachable(robot,r.pad,reserve));
+      const i = free.findIndex(r => reachable(s,robot,r.pad));
       if (i !== -1) {
         routes.push({ robot, ...free.splice(i,1)[0] });
         return true;
       }
       for (const r of routes) {
-        if (seen.has(r) || !reachable(robot,r.pad,reserve)) continue;
+        if (seen.has(r) || !reachable(s,robot,r.pad)) continue;
         seen.add(r);
         if (!place(r.robot,seen)) continue;
         r.robot = robot;
@@ -75,7 +79,7 @@
   // Equal-phase straight returns must not cross. As in the outbound auction,
   // swapping an inverted pair strictly decreases total squared path length.
   // Keep both robots within reserve, even when their hives differ.
-  function untangle(routes,reserve) {
+  function untangle(s,routes) {
     let changed;
     do {
       changed = false;
@@ -85,8 +89,8 @@
           const b = routes[j];
           const dot = (a.robot.x-b.robot.x)*(a.pad.x-b.pad.x) +
             (a.robot.y-b.robot.y)*(a.pad.y-b.pad.y);
-          if (dot >= -1e-8 || !reachable(a.robot,b.pad,reserve) ||
-              !reachable(b.robot,a.pad,reserve)) continue;
+          if (dot >= -1e-8 || !reachable(s,a.robot,b.pad) ||
+              !reachable(s,b.robot,a.pad)) continue;
           [a.pad,b.pad] = [b.pad,a.pad];
           [a.hubId,b.hubId] = [b.hubId,a.hubId];
           changed = true;
@@ -116,7 +120,7 @@
       const best = sites.map(site => option(s,robot,site)).filter(Boolean)
         .sort((a,b) => a.score-b.score || a.site.hub.id-b.site.hub.id)[0];
       if (!best) {
-        if (!repair(priority,sites,routes,s.net.reserve)) return null;
+        if (!repair(s,priority,sites,routes)) return null;
         break;
       }
       const { site, index, port, ready } = best;
@@ -125,7 +129,7 @@
       routes.push({ robot, pad, hubId:site.hub.id });
     }
     routes.sort((a,b) => a.robot.id-b.robot.id);
-    untangle(routes,s.net.reserve);
+    untangle(s,routes);
     return routes.map(({robot,pad,hubId}) => ({
       robotId:robot.id, hubId, home:{ x:pad.x, y:pad.y },
     }));
@@ -153,7 +157,7 @@
     if (s.mesh?.split) {
       // Keep the original pad for every isolated sortie. The independent
       // traffic guard handles emergency diversions if a facility goes down.
-      if (robots.every(d => s.hubs[d.hubId-1].online && reachable(d,d.home,s.net.reserve))) {
+      if (robots.every(d => s.hubs[d.hubId-1].online && reachable(s,d,d.home))) {
         return robots.map(d=>({robotId:d.id,hubId:d.hubId,home:{...d.home}}));
       }
       return allocate({...s,hiveMode:'nearest'},robots);

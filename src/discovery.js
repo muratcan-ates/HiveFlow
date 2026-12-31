@@ -480,7 +480,7 @@
         let offline = false;
         for (const id of s.net.requests.keys()) {
           const task = s.tasks[id-1];
-          const fit = s.drones.filter(d => network.available(d) && network.canLaunch(d,task));
+          const fit = s.drones.filter(d => network.available(d) && network.canLaunch(d,task,s));
           if (fit.some(d => d.hops != null)) return;
           if (fit.length) offline = true;
         }

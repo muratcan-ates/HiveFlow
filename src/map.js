@@ -163,7 +163,7 @@ function flightMap(canvas, controls) {
     ctx.save();
     for (const z of s.zones) {
       if (z.detected) {
-        if (z.demand && controls.routes.checked) {
+        if (z.demand && controls.routes.checked && !s.airspace) {
           // The observer's composite signal is not sent to separate hives.
           const strength = policy !== 'roundRobin' && strongest && !s.net.blackout && !s.mesh?.split
             ? z.signal / strongest : 0;
@@ -187,12 +187,78 @@ function flightMap(canvas, controls) {
       ctx.strokeStyle = '#aad6ff50';
       ctx.lineWidth = 1.7;
       ctx.stroke();
-      if (controls.routes.checked) {
+      if (controls.routes.checked && !s.airspace) {
         ctx.setLineDash([12,10]);
         line([{x:297,y},{x:828,y}],'#b2ddff75',2);
       }
       ctx.setLineDash([]);
-      chip(z.id + ' · ?',881,mobile ? Math.max(165,y) : y,'#c2dbf3');
+    }
+    ctx.restore();
+  }
+
+  function drawAirspace(s, selectedId) {
+    const air = s.airspace;
+    ctx.save();
+    // Roof, parapet and windows all stay inside the actual footprint.
+    for (const { x, y, w, h } of air.buildings) {
+      ctx.fillStyle = '#030d1fac';
+      ctx.fillRect(x+5,y+6,w,h);
+      ctx.fillStyle = '#354a65';
+      ctx.fillRect(x,y,w,h);
+      ctx.fillStyle = '#687f98';
+      ctx.fillRect(x+1,y+1,w-6,h-11);
+      ctx.strokeStyle = '#b6cadc';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x+1,y+1,w-2,h-2);
+      ctx.strokeRect(x+6,y+6,w-16,h-21);
+      ctx.fillStyle = '#b6cadc';
+      for (let i=6; i<w-6; i+=9) ctx.fillRect(x+i,y+h-7,5,3);
+    }
+
+    const {x,y,w,h,id} = air.restriction;
+    const mid = x+w/2, cy = y+h/2;
+    const color = air.closed ? '#ff8e8a' : '#75ecc7';
+    ctx.fillStyle = air.closed ? '#752d45b8' : '#57e6bc0e';
+    ctx.fillRect(x,y,w,h);
+    if (air.closed) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x,y,w,h);
+      ctx.clip();
+      for (let i=0; i<w+h; i+=13) {
+        line([{x,y:y+i},{x:x+w,y:y+i-w}],color+'9a',3);
+      }
+      ctx.restore();
+      disk(mid,cy,15,dark,color,3);
+      line([{x:mid-10,y:cy-10},{x:mid+10,y:cy+10}],color,3);
+    } else ctx.setLineDash([8,7]);
+    ctx.strokeStyle = air.closed ? color : color+'aa';
+    ctx.lineWidth = air.closed ? 2.8 : 1.8;
+    ctx.strokeRect(x,y,w,h);
+    ctx.setLineDash([]);
+    ctx.fillStyle = dark;
+    ctx.fillRect(x+3,y+5,w-6,24);
+    label(id,mid,y+16,color,mobile ? 22 : 17);
+
+    if (controls.routes.checked) {
+      // Scheduled legs are still on the ground. De-emphasize other flights
+      // only if the highlighted robot has a route of its own.
+      const flights = s.drones.filter(d => d.path?.length &&
+        (d.state === 'flight' || d.state === 'scouting' || d.state === 'returning'));
+      const chosen = flights.find(d => d.id === (focused || selectedId));
+      const drawPath = d => {
+        const bright = d === chosen;
+        const tint = d.state === 'returning' ? gold : d.leg === 'pickup' ? assigned : colors[d.target] || '#9bdfff';
+        const points = [d,...d.path];
+        ctx.globalAlpha = bright ? 1 : chosen ? .17 : flights.length > 6 ? .45 : .85;
+        if (bright) line(points,dark,7);
+        ctx.setLineDash([9,6]);
+        line(points,tint,bright ? 4 : mobile ? 3 : 2);
+        ctx.setLineDash([]);
+        for (const p of d.path.slice(0,-1)) disk(p.x,p.y,bright ? 5 : 3,dark,tint,2);
+      };
+      for (const d of flights) if (d !== chosen && !d.staged) drawPath(d);
+      if (chosen) drawPath(chosen);
     }
     ctx.restore();
   }
@@ -517,7 +583,7 @@ function flightMap(canvas, controls) {
         disk(x,y,8,dark);
         line([{x:x-5,y:y-5},{x:x+5,y:y+5}],'#ff777d',3.4);
         line([{x:x-5,y:y+5},{x:x+5,y:y-5}],'#ff777d',3.4);
-      } else if (d.state === 'staged') {
+      } else if (d.state === 'staged' || d.staged) {
         disk(x,y,9,dark,gold,2);
         ctx.fillStyle = gold;
         ctx.fillRect(x-4.5,y-4.5,3,9);
@@ -543,6 +609,7 @@ function flightMap(canvas, controls) {
   }
 
   function drawUnit(s, d) {
+    if (d.staged) return;
     if (s.operation) {
       const { x, y, state } = d;
       if (state === 'charging') {
@@ -621,7 +688,7 @@ function flightMap(canvas, controls) {
     } else {
       if (d.held) disk(x,y,10,'#ff727e55','#ff727e',2.5);
       ctx.translate(x,y);
-      const goal = state === 'returning' ? d.home || s.hive : d.slot;
+      const goal = d.path?.[0] || (state === 'returning' ? d.home || s.hive : d.slot);
       ctx.rotate(d.vx || d.vy ? Math.atan2(d.vy,d.vx) : Math.atan2(goal.y-y,goal.x-x));
       if (scouting) disk(0,0,mobile ? 24 : 19,dark,gold,2.5);
       const size = scouting ? (mobile ? 1.65 : 1.3) :
@@ -648,8 +715,12 @@ function flightMap(canvas, controls) {
     ctx.drawImage(base,0,0,1000,600);
     if (s.corridor) drawGate(s);
     if (s.time - sampled >= .08) {
+      const blocks = s.airspace?.closed ? s.airspace.restricted : s.airspace?.buildings;
       for (const d of s.drones) {
         const history = trails.get(d.id);
+        // At high playback speeds a frame may skip a bend. Never draw
+        // the shortcut between samples if it crosses a blocked footprint.
+        if (blocks && !HiveAirspace.clear(history.at(-1),d,blocks)) history.length = 0;
         history.push({x:d.x,y:d.y,time:s.time});
         // A single rendered frame at high speed may cover several seconds.
         // Never connect an old outbound path to a new return or a later trip.
@@ -662,20 +733,22 @@ function flightMap(canvas, controls) {
     }
     if (s.discovery) {
       drawSurvey(s);
-      for (const d of s.drones) if (d.state === 'scouting') drawScan(s,d);
+      for (const d of s.drones) if (d.state === 'scouting' && !d.staged) drawScan(s,d);
     } else if (controls.routes.checked) s.zones.forEach(z => drawRoutes(s,z));
     // In a busy hive the charging-pad spokes can cover the central marker.
     const radio = s.net && controls.radio.checked;
     if (s.operation && radio) drawNetwork(s,selectedId,false);
+    if (s.airspace) drawAirspace(s,selectedId);
     drawHive(s);
     for (const z of s.zones) {
       if (!s.discovery || z.detected) drawZone(z,s.discovery,s.operation);
+      else chip(z.id + ' · ?',881,mobile ? Math.max(165,z.y) : z.y,'#c2dbf3');
     }
     const ready = s.charging && !s.charging.dock && s.drones.some(d => d.state === 'done' && d.readyAfterCharge);
     const dockVisible = s.charging?.dock || ready;
     if (!s.operation && radio) drawNetwork(s, selectedId, dockVisible);
-    if (s.tasks) relayRoutes(s);
-    if ((s.charging || s.operation) && controls.routes.checked) drawReturns(s,selectedId);
+    if (s.tasks && !s.airspace) relayRoutes(s);
+    if ((s.charging || s.operation) && !s.airspace && controls.routes.checked) drawReturns(s,selectedId);
     // Monitoring scouts stay visible between drops at reused landing pads.
     for (const d of s.drones) if (!s.operation || d.state !== 'watch') drawUnit(s,d);
     if (s.operation) for (const d of s.drones) if (d.state === 'watch') drawUnit(s,d);
@@ -695,7 +768,7 @@ function flightMap(canvas, controls) {
     if (focused) {
       const d = s.drones.find(d => d.id === focused);
       if (d) {
-        if (d.state === 'flight' || d.state === 'drop' || d.state === 'returning') {
+        if (!d.staged && (d.state === 'flight' || d.state === 'drop' || d.state === 'returning')) {
           ctx.setLineDash([4,4]);
           disk(d.x,d.y,HiveEngine.SENSE,'#ffffff09','#e4f5ffcc',1.5);
           ctx.setLineDash([]);

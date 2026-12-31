@@ -1,6 +1,6 @@
 {
   "name": "hiveflow",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Arı davranışından esinlenen 2B afet yardımı simülasyonu",
   "license": "MIT",
   "private": true,
@@ -17,6 +17,7 @@
     "resilience": "node scripts/resilience.js",
     "hives": "node scripts/hive-sweep.js",
     "partitions": "node scripts/partition-sweep.js",
+    "airspace": "node scripts/airspace-sweep.js",
     "relay": "node scripts/relay-sweep.js",
     "sweep": "node scripts/sweep.js"
   }

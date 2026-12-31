@@ -6,6 +6,8 @@
     ? require('./radio.js') : globalThis.HiveRadio;
   const { domain } = typeof module !== 'undefined' && module.exports
     ? require('./mesh.js') : globalThis.HiveMesh;
+  const traffic = typeof module !== 'undefined' && module.exports
+    ? require('./traffic.js') : globalThis.HiveTraffic;
   const HOP = 0.2;           // seconds per edge in one direction
   const RANGE = 270;         // model distance units
   const RESERVE = 8;         // percentage points never offered to a task
@@ -53,7 +55,7 @@
     let best = null, cost = Infinity;
     for (const id of paths.keys()) {
       const d = s.drones[id-1];
-      if (holds.has(id) || !canLaunch(d,task)) continue;
+      if (holds.has(id) || !canLaunch(d,task,s)) continue;
       const bid = distance(d,task.pickup);
       if (bid < cost || (bid === cost && id < best)) {
         best = id;
@@ -155,7 +157,7 @@
   // Charge actual displacement, not speed requested before the guard.
   // Each drop consumes one point, proportional to progress completed.
   function spend(d, movement, drop) {
-    const cost = Math.hypot(movement.x,movement.y) / DISTANCE + drop;
+    const cost = Math.hypot(movement.x,movement.y) / DISTANCE * (movement.ratio ?? 1) + drop;
     if (d.battery - cost < RESERVE - 1e-9) return false;
     d.battery = Math.max(RESERVE, d.battery - cost);
     return true;
@@ -165,7 +167,8 @@
     return (agent.load + distance(agent,task.pickup) + distance(task.pickup,task.slot)) / DISTANCE + 1;
   }
 
-  function canLaunch(d, task) {
+  function canLaunch(d, task, s) {
+    if (s?.airspace) return d.battery-traffic.recoveryCost(s,d,task) >= RESERVE;
     return d.battery - required({ x:d.x, y:d.y, load:0 }, task) -
       (d.home ? travelCost(task.slot,d.home) : 0) >= RESERVE;
   }
@@ -204,7 +207,8 @@
       // Multiple auctions can close on the same tick. Reprice the entire
       // remaining queue in ledger order so no unit pledges its energy twice.
       const agent = estimate(s,d);
-      const remaining = remainingAfter(d, agent, task) - (s.operation ? travelCost(task.slot,d.home) : 0);
+      const remaining = s.airspace ? d.battery-traffic.recoveryCost(s,d,task) :
+        remainingAfter(d, agent, task) - (s.operation ? travelCost(task.slot,d.home) : 0);
       if (remaining >= RESERVE) {
         candidates.push({ ...agent, remaining, hops:path.length-1 });
       } else {
@@ -258,7 +262,7 @@
     for (const id of net.requests.keys()) {
       const task = s.tasks[id-1];
       for (const d of s.drones) {
-        if (d.state === 'failed' || !canLaunch(d,task)) continue;
+        if (d.state === 'failed' || !canLaunch(d,task,s)) continue;
         if (d.hops !== null) return;
         offlineTask ??= task;
       }
