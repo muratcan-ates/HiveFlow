@@ -1,6 +1,6 @@
 # HiveFlow 0.2 modelinin sınırları ve ölçüm yöntemi
 
-Bu sayfa 0.2 ile gelen dört karşılaştırma senaryosunu anlatır. 0.3’teki yeni [görev devri senaryosu](gorev-devri.md) ilk atamayı tekliflerle yapar. Devralma uçuşları için ayrıca rota ayırır.
+Bu sayfa 0.2 ile gelen dört karşılaştırma senaryosunu anlatır. 0.3’teki [görev devri senaryosu](gorev-devri.md) ilk atamayı tekliflerle yapar. Devralma uçuşları için ayrıca rota ayırır. 0.4’teki [ağ ve batarya senaryosu](ag-ve-batarya.md) devralma kararına iletişim gecikmesini, kopan bağlantıları ve kalan enerjiyi ekler.
 
 ## Görev ataması
 

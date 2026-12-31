@@ -2,6 +2,8 @@
 (function () {
   'use strict';
 
+  const network = typeof module !== 'undefined' && module.exports
+    ? require('./network.js') : globalThis.HiveNetwork;
   const relay = typeof module !== 'undefined' && module.exports
     ? require('./relay.js') : globalThis.HiveRelay;
   const active = d => d.state === 'flight' || d.state === 'drop';
@@ -303,6 +305,7 @@
   }
 
   function tick(s, frames, controls) {
+    if (s.net) network.beforeStep(s);
     if (s.tasks) {
       relay.beforeStep(s);
       if (s.finished) return;
@@ -343,6 +346,12 @@
     let held = 0;
     s.drones.forEach((d, i) => {
       const m = moves[i];
+      const nextProgress = d.state === 'drop'
+        ? Math.min(1, d.progress + DT / (2 + (d.id % 5) * 0.25)) : d.progress;
+      if (s.net && active(d) && !network.spend(d, m, nextProgress - d.progress)) {
+        relay.fail(s, d.id, 'battery');
+        return;
+      }
       d.heldBy = m.heldBy ?? null;
       d.held = d.heldBy !== null;
       if (d.held) {
@@ -363,7 +372,7 @@
           else d.state = 'drop';
         }
       } else if (d.state === 'drop') {
-        d.progress = Math.min(1, d.progress + DT / (2 + (d.id % 5) * 0.25));
+        d.progress = nextProgress;
         if (d.progress === 1) {
           if (s.tasks) relay.complete(s, d);
           d.state = 'done';
@@ -380,17 +389,18 @@
       }
     });
     s.stats.maxHeld = Math.max(s.stats.maxHeld, held);
-    s.finished = s.stats.delivered === s.drones.length;
+    s.finished = s.stranded || s.stats.delivered === s.drones.length;
+    if (s.net) network.afterStep(s, relay.estimate, relay.award);
     if (s.tasks) relay.launch(s, DIAMETER);
     sense(s.drones);
   }
 
   function create({ count = 36, scenario = 'balanced', adaptive, mode,
-    densityOverride = null, autoFail = true } = {}) {
+    densityOverride = null, autoFail = true, autoOutage = true, power = 'mixed' } = {}) {
     if (!Number.isInteger(count) || count < 1 || count > 100) {
       throw new RangeError('count must be an integer from 1 to 100');
     }
-    if (!['balanced', 'urgent', 'corridor', 'braking', 'relay'].includes(scenario)) {
+    if (!['balanced', 'urgent', 'corridor', 'braking', 'relay', 'network'].includes(scenario)) {
       throw new RangeError('Unknown scenario');
     }
     if (typeof autoFail !== 'boolean') throw new TypeError('autoFail must be a boolean');
@@ -408,7 +418,7 @@
     const zones = ZONES.map(z => ({ ...z }));
     const pitch = Math.min(32, 208 / Math.sqrt(count));
     const start = lattice(HIVE, count, pitch, 1);
-    const plan = scenario === 'relay' ? relay.plan(start, requests(count, zones, false).flat()) : null;
+    const plan = ['relay','network'].includes(scenario) ? relay.plan(start, requests(count, zones, false).flat()) : null;
     const frames = plan
       ? [{ time:0, points:start }, { time:22, points:plan.goals }]
       : routes(start, zones, scenario);
@@ -444,8 +454,10 @@
     };
     if (plan) {
       relay.attach(s, plan.tasks, autoFail);
+      if (scenario === 'network') network.attach(s, power, autoOutage);
       s.fail = id => {
         if (!relay.fail(s, id)) return false;
+        if (s.net) network.refresh(s);
         sense(s.drones);
         return true;
       };

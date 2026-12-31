@@ -159,6 +159,67 @@ function flightMap(canvas, controls) {
 
   const assigned = '#57f1d4';
 
+  // Only the shortest-hop tree is shown. Highlight one complete route
+  // through the relays, not every possible pair within radio range.
+  function drawNetwork(s, selectedId) {
+    const net = s.net;
+    const node = id => id > 0 ? s.drones[id-1] : net.stations[-id];
+    const route = net.routes.get(focused || selectedId);
+    ctx.save();
+    const quiet = s.drones.length > 50 || route;
+    for (const link of net.links) {
+      line([node(link.from),node(link.to)], quiet ? '#69bcff35' : '#69bcff62', 1.25);
+    }
+    if (route) {
+      const points = route.map(node);
+      line(points, dark, 5);
+      line(points, '#81ddff', 2.6);
+      for (const p of points.slice(1,-1)) disk(p.x,p.y,13,null,'#81ddff',2);
+    }
+    // Position the radio arcs just outside the hive and zone badges.
+    for (const station of net.stations) {
+      const radius = station.id ? (mobile ? 30 : 24) : 18;
+      const color = net.blackout ? '#ff8a80' : '#8edaff';
+      for (const size of [radius+4,radius+10]) {
+        ctx.beginPath();
+        ctx.arc(station.x,station.y,size,-2.14,-1.00);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+      }
+      if (net.blackout) {
+        const y = station.y-radius-5;
+        line([{x:station.x-6,y:y-8},{x:station.x+8,y:y+6}],color,3);
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawRadioStatus(s, selectedId) {
+    ctx.save();
+    for (const d of s.drones) {
+      if (d.state === 'failed') continue;
+      const { x,y } = d;
+      if (d.muted) {
+        disk(x+9,y-10,6,dark,'#ff9d88',1.7);
+        line([{x:x+5,y:y-6},{x:x+13,y:y-14}],'#ff9d88',2);
+      } else if (d.hops === null && !s.net.blackout) {
+        disk(x+8,y-7,3.5,warning,dark,1.5);
+      }
+      if (d.id === selectedId || d.id === focused) {
+        const color = d.battery < 20 ? '#ff9d88' : assigned;
+        const w = mobile ? 48 : 34;
+        ctx.fillStyle = dark;
+        ctx.fillRect(x-w/2-2,y+23,w+4,9);
+        ctx.fillStyle = '#536780';
+        ctx.fillRect(x-w/2,y+25,w,5);
+        ctx.fillStyle = color;
+        ctx.fillRect(x-w/2,y+25,w*d.battery/100,5);
+      }
+    }
+    ctx.restore();
+  }
+
   function relayRoutes(s) {
     ctx.save();
     // A pod belongs to a task. Its marker stays on its pad when the original
@@ -282,6 +343,7 @@ function flightMap(canvas, controls) {
     if (controls.routes.checked) s.zones.forEach(z => drawRoutes(s,z));
     drawHive(s);
     s.zones.forEach(drawZone);
+    if (s.net && controls.radio.checked) drawNetwork(s, selectedId);
     if (s.tasks) relayRoutes(s);
     if (s.time - sampled >= .08) {
       for (const d of s.drones) {
@@ -293,6 +355,7 @@ function flightMap(canvas, controls) {
     }
     for (const d of s.drones) drawUnit(s,d);
     if (s.tasks) relayMarkers(s, selectedId);
+    if (s.net && controls.radio.checked) drawRadioStatus(s, selectedId);
     const stop = s.disruption;
     if (stop && s.time >= stop.start && s.time < stop.end) {
       const d = s.drones.find(d => d.id === stop.id);
@@ -325,7 +388,8 @@ function flightMap(canvas, controls) {
     let selectable = false;
     for (const d of s.drones) {
       const dist = Math.hypot(d.x-x, d.y-y);
-      const live = d.state === 'flight' || d.state === 'drop' || Boolean(d.queue?.length);
+      const live = d.state === 'flight' || d.state === 'drop' || Boolean(d.queue?.length) ||
+        (s.net && d.state === 'done');
       // A receiver may be right over a failed robot. Keep it selectable.
       if (dist < best || (dist < 8 && best < 8 && live && !selectable)) {
         if (s.tasks && !live && selectable && best < 8) continue;

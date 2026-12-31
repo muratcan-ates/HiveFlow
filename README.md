@@ -6,9 +6,29 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında, tek düzlemde hareket eden robotları kullanıyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
-## 0.3 · Görev devrini dene
+## 0.4 · Bağlantı kesilince görevi kim devralır?
 
-1. Proje klasöründeki `index.html` dosyasını aç. Kurulum veya internet bağlantısı gerekmez. **Görev devri** senaryosu 36 robotla açılır.
+1. `index.html` dosyasını tarayıcıda aç. İnternet veya kurulum gerekmez. **Ağ ve batarya** senaryosunda 36 robotla **Başlat** düğmesine bas.
+2. 7. saniyede haberleşme kesilir. 8. saniyede HF-036 arızalanır. Diğer robotlar kendi görevlerine devam ederken B·24 yeni teklif bekler.
+3. Ağ 11. saniyede geri gelir. **Görevler** ekranında HF-031’in neden seçildiğini incele. Davet gönderilen 35 robottan 23’ünün ilk bağlantı yolu koptu, 7’sinin pil rezervi yetmedi ve 5 geçerli teklif kaldı.
+4. **Kesinti 7–11 sn** seçeneğini kapatıp deneyi tekrarla. Ardından **Başlangıç pili → Düşük** ile sonucu karşılaştır. Plan ayarları değişince simülasyon başa döner.
+
+| Robot | Başlangıç pili | Ağ kesintisi | İlk devir | Devralan | Teslim | Koşu sonu |
+| ---: | --- | --- | ---: | --- | ---: | ---: |
+| 36 | Karışık | Yok | 8,40 sn | HF-020 | 36/36 | 41,07 sn |
+| 36 | Karışık | 7–11 sn | 11,80 sn | HF-031 | 36/36 | 41,33 sn |
+| 36 | Düşük | 7–11 sn | — | — | 35/36 | 30,37 sn |
+| 100 | Karışık | 7–11 sn | 11,80 sn | HF-085 | 100/100 | 40,43 sn |
+
+Tüm satırlarda 8. saniyede tek arıza var. **Düşük** profilde kalan robotların hiçbiri %8 pil payını koruyarak ek teslimat yapamadı. Bu yüzden simülasyon bir görevi açık bırakarak sona erdi.
+
+Haritada bir robot seç. **Radyoyu kapat** ile yeni teklif alışverişini durdurabilirsin. Robot onaylı görevlerine devam eder. **Devre dışı bırak** ise robotu uçuş dışına alır ve görevlerini yeniden paylaşıma açar. **Verileri indir** ile bağlantı, pil ve görev geçmişini CSV olarak kaydedebilirsin.
+
+[Haberleşme modeli, pil hesabı ve 74 deney](docs/ag-ve-batarya.md)
+
+## 0.3 · Anında görev devrini dene
+
+1. **Görev devri** senaryosunu ve **36** robotu seç. Otomatik arızayı aç.
 2. **Başlat** düğmesine bas. 8. saniyede HF-036 devre dışı kalır. B·24 görevi için 35 robot teklif verir ve HF-020 kazanır.
 3. **Görevler** ekranında ilk sahipleri, teklifleri ve devir geçmişini incele. Pencereyi kapatıp **Devam** düğmesine bas. HF-020 ilk teslimini bitirir, kapsülü arıza noktasından alır ve B bölgesine götürür.
 4. İkinci bir denemede 8. saniyeden hemen sonra **HF-020**’yi haritadan veya listeden seçip **Devre dışı bırak** düğmesine bas. Kendi göreviyle devraldığı görev tekrar paylaştırılır. Aynı kapsül birden çok kez el değiştirebilir. Teslimat yalnızca bir kez sayılır.
@@ -65,6 +85,7 @@ HTML, CSS ve JavaScript ile çalışır. Test ve derleme için Node.js 20 veya �
 
 ```sh
 node --test
+node scripts/network-sweep.js
 node scripts/relay-sweep.js
 node scripts/diagnose.js > docs/teshis.md
 node scripts/compare.js > docs/deneyler.md
@@ -74,6 +95,7 @@ node scripts/build.js
 ```
 
 - Testler görev paylaşımını, yoğunluk ölçümünü, fren sonrası toparlanmayı ve teslimatları kontrol eder. 48 referans koşusunda iki adım arasındaki en küçük mesafe bağımsız olarak da hesaplanır.
+- Ağ ve batarya taraması 74 koşuda 3.803 teslimat, 48 kurtarılan görev ve sıfır temas adımı kaydetti. 56 koşu tam teslimle, 18 koşu beklendiği gibi eksik teslimle sonuçlandı. Program açık görevleri ve nedenlerini de denetler.
 - Görev devri taraması 130 koşuda 6.345 teslimat, 153 devir, 144 kurtarılan görev ve sıfır temas adımı kaydetti. Tek robotun arızalandığı koşuda açık görev kalması testin beklenen sonucudur.
 - Önceki senaryoların taraması 1–100 robot, 4 senaryo ve 3 tepki modu içerir. 1.200 koşuda 60.600 teslimat ve sıfır temas adımı kaydedildi. Eksik teslimat, yanlış kota, harita veya geçit ihlali ve temas durumunda komut hata verir.
 - Derleme işlemi kaynakları ve görselleri `dist/HiveFlow.html` içine gömer.

@@ -15,6 +15,7 @@
   const zoneTypes = { A: 'Sağlık malzemesi', B: 'İçme suyu', C: 'Gıda paketi' };
   const accents = { A: 'mint', B: 'blue', C: 'purple' };
   const descriptions = {
+    network: 'Yeni görevler için bağlı robotların kalan pili ve teklif süresi dikkate alınır.',
     relay: 'Robotlar görevleri paylaşır ve arızada birbirlerinin kapsüllerini devralır.',
     balanced: 'Kapsüller üç bölgeye olabildiğince eşit dağıtılır.',
     urgent: 'Kapsüllerin yaklaşık %60’ı sağlık malzemesi olarak A bölgesine gider.',
@@ -26,7 +27,7 @@
     fixed: 'Yaklaşan komşuların itme etkileri önceki sürümdeki gibi toplanır.',
     off: 'Komşuya tepki kapalı. Son mesafe kontrolü çalışmaya devam eder.',
   };
-  const layers = { density: $('density'), routes: $('routes'), trails: $('trails'), separation: $('separation') };
+  const layers = { radio: $('radioLayer'), density: $('density'), routes: $('routes'), trails: $('trails'), separation: $('separation') };
   const map = flightMap($('map'), layers);
   const theatre = document.querySelector('.theatre');
   let s, speed = 1, playing = false, previous = 0, frame = 0;
@@ -47,7 +48,11 @@
     const mode = document.querySelector('[data-response][aria-pressed=true]').dataset.response;
     const scenario = $('scenario').value;
     const options = { count, scenario, mode };
-    if (scenario === 'relay') options.autoFail = $('autoFail').checked;
+    if (scenario === 'relay' || scenario === 'network') options.autoFail = $('autoFail').checked;
+    if (scenario === 'network') {
+      options.autoOutage = $('autoBlackout').checked;
+      options.power = $('battery').value;
+    }
     return options;
   }
 
@@ -74,28 +79,78 @@
   }
 
   function taskState(t) {
+    if (t.status === 'open' && s.net && !s.finished) return 'Teklif bekliyor';
     if (t.status === 'flight') return t.pickup ? 'Almaya gidiyor' : 'Yolda';
     return { queued:'Sırada', drop:'İnişte', delivered:'Teslim edildi', open:'Sahipsiz' }[t.status];
   }
 
-  function eventText(e) {
+  function strandedTitle(reason) {
+    if (reason === 'energy') return 'Yeterli pil kalmadı';
+    if (reason === 'offline') return 'Bağlı aday kalmadı';
+    return 'Sağlıklı robot kalmadı';
+  }
+
+  function eventText(e, detailed = false) {
     const robot = unit(e.robotId);
     const task = e.taskId == null ? '' : e.target + '·' + e.taskId;
     switch (e.type) {
-      case 'failed': return [robot + ' devre dışı', task];
-      case 'handover': return [unit(e.from) + ' → ' + robot, task + ' · ' + e.bids + ' teklif'];
+      case 'outage': return ['Ağ kesildi', 'Onaylı uçuşlar sürüyor'];
+      case 'restored': return ['Kesinti sona erdi', 'Bağlantılar güncellendi'];
+      case 'muted': return [robot + ' radyosu kapalı', 'Teklif gönderemez'];
+      case 'unmuted': return [robot + ' radyosu açık', 'Ağ erişimi etkinleştirildi'];
+      case 'pending': return [task + ' teklif bekliyor', 'Önceki taşıyıcı ' + robot];
+      case 'failed': return [robot + ' devre dışı', task + (e.reason === 'battery' ? ' · Pil rezervi sınırında' : '')];
+      case 'handover': return [unit(e.from) + ' → ' + robot, detailed && s.net ? task : task + ' · ' + e.bids + ' teklif'];
       case 'pickup': return [robot + ' kapsülü aldı', task];
       case 'recovered': return [robot + ' teslim etti', task + ' · Kurtarıldı'];
-      case 'stranded': return ['Sağlıklı robot kalmadı', task];
+      case 'stranded': return [strandedTitle(e.reason), task];
     }
+  }
+
+  const pct = value => '%' + Math.round(value);
+  function radioState(d) {
+    if (d.state === 'failed') return 'Devre dışı';
+    if (d.muted) return 'Radyo kapalı';
+    if (s.net.blackout) return 'Ağ kesildi';
+    if (d.hops == null) return 'Bağlantı yok';
+    return d.hops === 1 ? 'Doğrudan' : d.hops + ' atlama';
+  }
+
+  function energyMean() {
+    const active = count - s.stats.failed;
+    return active ? s.drones.reduce((sum,d) => sum + (d.state === 'failed' ? 0 : d.battery), 0) / active : null;
+  }
+
+  function refreshNetwork(selected) {
+    const net = s.net;
+    const mean = energyMean();
+    text('connected', net.connected + '/' + (count - s.stats.failed));
+    const radiosOff = !net.connected && count > s.stats.failed &&
+      s.drones.every(d => d.state === 'failed' || d.muted);
+    text('linkStatus', net.blackout ? 'Kesinti' : radiosOff ? 'Kapalı' : !net.connected ? 'Bağlantı yok' : 'Bağlı');
+    text('avgBattery', mean == null ? '—' : pct(mean));
+    text('pending', net.pending);
+    text('pendingLabel', s.stranded ? 'Sahipsiz' : 'Teklif bekleyen');
+    $('networkBar').classList.toggle('offline', net.blackout || !net.connected);
+    $('networkBar').classList.toggle('low', mean != null && mean < 20);
+    $('pending').classList.toggle('busy', net.pending > 0);
+    const muted = Boolean(selected?.muted);
+    $('mute').disabled = !selected;
+    $('mute').classList.toggle('muted', muted);
+    text('muteAction', muted ? 'Radyoyu aç' : 'Radyoyu kapat');
+    return radiosOff;
   }
 
   function eligible(d) {
     return d.state === 'flight' || d.state === 'drop' || (d.state === 'done' && d.queue.length);
   }
 
+  function selectableRobot(d) {
+    return s.net ? !s.finished && d.state !== 'failed' : eligible(d);
+  }
+
   function refreshRelay() {
-    const available = s.drones.filter(eligible);
+    const available = s.drones.filter(selectableRobot);
     // Preserve a manual selection while it remains eligible. Never silently
     // disable another robot if the selected one finishes in the meantime.
     const ids = available.map(d => d.id).join(',');
@@ -108,9 +163,11 @@
       $('failTarget').disabled = !available.length;
     }
     const selected = available.find(d => d.id === selectedId);
-    $('fail').disabled = !selected;
+    $('fail').disabled = !selected || !eligible(selected);
+    const radiosOff = s.net && refreshNetwork(selected);
     const open = count - s.stats.delivered;
-    const hint = selected ? unit(selected.id) + (selected.target ? ' · ' + selected.target + ' bölgesi' : '') +
+    const hint = selected && s.net ? 'Pil ' + pct(selected.battery) + ' · ' + radioState(selected) :
+      selected ? unit(selected.id) + (selected.target ? ' · ' + selected.target + ' bölgesi' : '') +
       (selected.queue.length ? ' · ' + selected.queue.length + ' görev sırada' : '') :
       s.finished ? 'Yeni deneme için Tekrar düğmesine bas.' : 'Haritadan veya listeden bir robot seç.';
     text('faultHint',hint);
@@ -120,16 +177,27 @@
     const event = s.events.at(-1);
     let title, detail;
     if (s.stranded) {
-      title = 'Sağlıklı robot kalmadı';
+      title = strandedTitle(s.endReason);
       detail = open + ' kapsül teslim edilemedi';
     } else if (s.finished) {
       title = s.stats.delivered + ' kapsül teslim edildi';
       detail = decimal(s.time) + ' sn · Tüm görevler tamamlandı';
+    } else if (s.net?.blackout) {
+      title = event?.type === 'pending' && s.drones[event.robotId-1].state === 'failed'
+        ? unit(event.robotId) + ' devre dışı' : 'Ağ kesildi';
+      detail = (s.net.pending ? s.net.pending + ' görev bekliyor' : 'Uçuşlar sürüyor') + ' · Kesinti 11. sn’de biter';
+    } else if (radiosOff) {
+      title = 'Radyolar kapalı';
+      detail = s.net.pending ? 'Yeni teklifler için radyoları aç.' : 'Onaylı uçuşlar sürüyor';
+    } else if (s.net?.idleSince != null) {
+      title = 'Son teklifler bekleniyor';
+      detail = 'Uçuşlar bitti · Ek süre 5 saniye';
     } else if (event) {
       [title, detail] = eventText(event);
       const task = s.tasks.find(t => t.id === event.taskId);
       if (event.type === 'handover' && task) detail += ' · ' + taskState(task);
       if (event.type === 'pickup') detail += ' · Teslim yolunda';
+      if (event.type === 'restored' && s.net?.pending) detail = s.net.pending + ' görev teklif bekliyor';
     } else {
       title = count + ' görev paylaşıldı';
       detail = initialBids + ' teklif · ' + (s.autoFail ? '8. saniyede arıza' : 'Otomatik arıza kapalı');
@@ -172,7 +240,7 @@
         braking ? 'Fren' : d.held ? 'Bekliyor' : d.avoiding ? 'Yakın geçiş' : 'Görevde';
       text('tipName',unit(d.id) + (d.target ? ' → ' + d.target : '') + ' · ' + state);
       const densityLabel = 'Yoğunluk %' + Math.round(100*d.density) + ' · ' + d.neighbors + ' komşu';
-      text('tipDetails',d.state === 'done' || d.state === 'failed' ? '' : densityLabel);
+      text('tipDetails',s.net ? 'Pil ' + pct(d.battery) + ' · ' + radioState(d) : d.state === 'done' || d.state === 'failed' ? '' : densityLabel);
       const peer = d.held ? ' · ' + unit(d.heldBy) + ' yakın' : '';
       text('tipStops',d.queue?.length ? d.queue.length + ' görev sırada' : d.holds + ' müdahale' + peer);
     }
@@ -188,11 +256,18 @@
       s.disruption ? decimal(stats.slowSteps * HiveEngine.DT) : ''];
     if (s.tasks) {
       const events = s.events.slice(sampledEvents).map(e =>
-        decimal(e.time) + ' sn ' + eventText(e).filter(Boolean).join(' · ') +
-          (Number.isFinite(e.cost) ? ' · ' + decimal(e.cost) + ' br' : ''));
+        decimal(e.time) + ' sn ' + eventText(e,true).filter(Boolean).join(' · ') +
+          (Number.isFinite(e.cost) ? ' · ' + decimal(e.cost) + ' br' : '') + handoverInfo(e));
       row.push(stats.failed,stats.handovers,stats.recovered,
         s.tasks.filter(t => t.status === 'queued').length,
         s.tasks.filter(t => t.status === 'open').length,events.join(' | '));
+    }
+    if (s.net) {
+      const mean = energyMean();
+      row.push(s.net.power, s.net.autoOutage ? 'evet' : 'hayır', s.net.blackout ? 'evet' : 'hayır',
+        s.net.connected, count-stats.failed, s.net.maxHops,
+        mean == null ? '' : decimal(mean), s.net.excluded,
+        s.drones.filter(d => d.muted && d.state !== 'failed').length);
     }
     return row;
   }
@@ -214,7 +289,14 @@
     playing = false;
     s = HiveEngine.create(settings());
     const relay = Boolean(s.tasks);
+    const network = Boolean(s.net);
     theatre.classList.toggle('relay',relay);
+    theatre.classList.toggle('network',network);
+    for (const id of ['networkBar','radioChoice','blackoutOption','powerOption','mute','networkReport']) {
+      $(id).hidden = !network;
+    }
+    text('historyTitle', network ? 'Ağ ve devir geçmişi' : 'Devir geçmişi');
+    text('autoLabel', network ? 'Arıza 8. sn' : '8. saniyede otomatik arıza');
     $('relayLog').hidden = $('faultControls').hidden = !relay;
     text('compare',relay ? 'Görevler' : 'Karşılaştır');
     $('compare').setAttribute('aria-controls',relay ? 'ledger' : 'results');
@@ -243,7 +325,7 @@
     if (s.finished) {
       playing = false;
       syncControls();
-      text('announce',s.stranded ? 'Eksik teslim. Robot kalmadı.' :
+      text('announce',s.stranded ? 'Eksik teslim. ' + strandedTitle(s.events.at(-1)?.reason) + '.' :
         count+' kapsül '+decimal(s.time)+' saniyede teslim edildi. Temas '+s.stats.collisions+'.');
     } else frame = requestAnimationFrame(animate);
   }
@@ -287,6 +369,14 @@
   bindChoice('response', reset);
   $('scenario').addEventListener('change',reset);
   $('autoFail').addEventListener('change',reset);
+  $('autoBlackout').addEventListener('change',reset);
+  $('battery').addEventListener('change',reset);
+  $('mute').addEventListener('click', () => {
+    const d = s.drones.find(item => item.id === selectedId);
+    if (!s.net || !d || !s.mute(d.id, !d.muted)) return;
+    record();
+    paint();
+  });
   $('failTarget').addEventListener('change',() => {
     selectedId = Number($('failTarget').value) || null;
     paint();
@@ -354,7 +444,7 @@
   $('map').addEventListener('click', e => {
     if (!s.tasks) return;
     const d = map.locate(s,e);
-    if (d && eligible(d)) {
+    if (d && selectableRobot(d)) {
       selectedId = d.id;
       $('failTarget').value = selectedId;
       paint();
@@ -378,6 +468,38 @@
     if (e.target === dialog) dialog.close();
   });
 
+  function handoverInfo(e) {
+    if (e.type !== 'handover' || !Number.isFinite(e.wait)) return '';
+    return ' · ' + decimal(e.wait) + ' sn bekleme · ' + e.hops + ' atlama. ' +
+      'Son turda ' + e.invited + ' robot davet edildi. ' +
+      (e.invalidated ? e.invalidated + ' iletim yarıda kaldı. ' : '') +
+      (e.excluded ? e.excluded + ' robotun pili yetmedi. ' : '') +
+      e.bids + ' geçerli teklif alındı.';
+  }
+
+  function networkReport() {
+    const net = s.net;
+    text('networkSummary', net.connected + '/' + (count - s.stats.failed) + ' bağlı · En çok ' +
+      net.maxHops + ' atlama · ' + net.excluded + ' teklif pil nedeniyle elendi · ' +
+      net.invalidated + ' iletim yarıda kaldı');
+    $('networkReport').querySelector('details').open = false;
+    $('robotRows').replaceChildren(...s.drones.map(d => {
+      const row = document.createElement('tr');
+      const name = document.createElement('th');
+      name.scope = 'row';
+      name.textContent = unit(d.id);
+      row.append(name);
+      const battery = row.insertCell();
+      battery.textContent = pct(d.battery);
+      battery.className = d.battery < 20 ? 'lowPower' : '';
+      row.insertCell().textContent = radioState(d);
+      const jobs = [d.taskId,...d.queue].filter(id => id !== null);
+      row.insertCell().textContent = jobs.map(id => taskLabel(s.tasks[id - 1])).join(', ') || '—';
+      return row;
+    }));
+    $('networkReport').querySelector('.robotScroll').scrollTop = 0;
+  }
+
   // The shortlist reflects the actual bids at handover, not current positions.
   function shortlist(event) {
     const details = document.createElement('details');
@@ -387,7 +509,8 @@
     table.setAttribute('aria-label',event.target + ' bölgesindeki ' + event.taskId +
       ' numaralı görev için en iyi teklifler, simülasyon birimiyle');
     const head = table.createTHead().insertRow();
-    for (const label of ['Robot','Kalan yol','Kapsüle ek yol','Toplam']) {
+    const labels = s.net ? ['Robot','Toplam yol','Atlama','Kalan pil'] : ['Robot','Kalan yol','Kapsüle ek yol','Toplam'];
+    for (const label of labels) {
       const th = document.createElement('th');
       th.scope = 'col';
       th.textContent = label;
@@ -406,15 +529,27 @@
         robot.append(winner);
       }
       row.append(robot);
-      for (const value of [offer.load, offer.distance, offer.cost]) row.insertCell().textContent = decimal(value);
+      if (s.net) {
+        row.insertCell().textContent = decimal(offer.cost);
+        row.insertCell().textContent = offer.hops;
+        row.insertCell().textContent = '%' + decimal(offer.remaining);
+      } else {
+        for (const value of [offer.load, offer.distance, offer.cost]) row.insertCell().textContent = decimal(value);
+      }
     }
     details.append(summary,table);
+    if (s.net) {
+      const note = document.createElement('p');
+      note.textContent = 'Yol, kapsülü alana kadar gidilecek mesafedir. Pil tahmini teslimatı da içerir.';
+      details.append(note);
+    }
     return details;
   }
 
   // The report is a snapshot, so opening it cannot race a moving assignment.
   function openLedger() {
     openDialog($('ledger'));
+    if (s.net) networkReport();
     text('ledgerStats',clock(s.time) + ' · ' + s.stats.delivered + '/' + count +
       ' teslim · ' + s.stats.handovers + ' devir · İlk dağıtımda ' + initialBids + ' teklif');
     $('emptyLog').hidden = s.events.length !== 0;
@@ -423,17 +558,18 @@
       const stamp = document.createElement('span');
       stamp.textContent = decimal(e.time) + ' sn';
       const body = document.createElement('div');
-      const [title, detail] = eventText(e);
+      const [title, detail] = eventText(e,true);
       const name = document.createElement('strong');
       name.textContent = title;
       const info = document.createElement('span');
-      info.textContent = detail + (Number.isFinite(e.cost) ? ' · Tahmini yol ' + decimal(e.cost) + ' br' : '');
+      info.textContent = detail + (Number.isFinite(e.cost) ? ' · Tahmini yol ' + decimal(e.cost) + ' br' : '') + handoverInfo(e);
       body.append(name, info);
       row.append(stamp, body);
       if (e.offers?.length) row.append(shortlist(e));
       return row;
     }));
-    const sorted = s.tasks.slice().sort((a,b) => b.transfers - a.transfers || a.id - b.id);
+    const sorted = s.tasks.slice().sort((a,b) => (b.status === 'open') - (a.status === 'open') ||
+      b.transfers - a.transfers || a.id - b.id);
     $('assignments').replaceChildren(...sorted.map(t => {
       const row = document.createElement('tr');
       const label = document.createElement('th');
@@ -532,7 +668,8 @@
 
   $('save').addEventListener('click', () => {
     const header = 'senaryo;robot;tepki;saniye;ucusta;iniste;teslim;A;B;C;en_az_mesafe;mudahale;temas_adimi;tamamlandi;ortalama_yogunluk_yuzde;bekleyen;es_zamanli_en_cok_bekleyen;bekletilen_tekil_robot;yavas_ucus_robot_saniye' +
-      (s.tasks ? ';devre_disi;devir;kurtarilan;sirada;sahipsiz;olaylar' : '');
+      (s.tasks ? ';devre_disi;devir;kurtarilan;sirada;sahipsiz;olaylar' : '') +
+      (s.net ? ';pil_profili;otomatik_kesinti;kesinti;bagli;saglikli;en_cok_atlama;ortalama_pil_yuzde;pil_nedeniyle_elenen;radyosu_kapali' : '');
     const lines = samples.slice();
     if (lines.at(-1)[3] !== decimal(s.time)) lines.push(sampleRow());
     const csv = [header,...lines.map(row => row.join(';'))].join('\r\n');

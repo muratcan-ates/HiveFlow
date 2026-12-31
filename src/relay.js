@@ -1,7 +1,9 @@
-// One simulated broadcast round is atomic. A task keeps its ID and destination
-// through every change of owner, even if the replacement fails on the way.
+// Awarding a task is atomic, even when the network delays the bids.
+// A task keeps its ID and destination through every change of owner.
 (function () {
   'use strict';
+  const network = typeof module !== 'undefined' && module.exports
+    ? require('./network.js') : globalThis.HiveNetwork;
   const auction = typeof module !== 'undefined' && module.exports
     ? require('./auction.js') : globalThis.HiveAuction;
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -53,7 +55,12 @@
   function release(s, task, previous) {
     task.owner = null;
     task.status = 'open';
+    if (s.net) return network.enqueue(s, task, previous);
     const agents = s.drones.filter(d => d.state !== 'failed').map(d => estimate(s, d));
+    award(s, task, previous, agents);
+  }
+
+  function award(s, task, previous, agents, details = {}) {
     const offers = auction.bid(agents, task.pickup);
     if (!offers.length) return;
     const winner = s.drones[offers[0].robotId - 1];
@@ -66,15 +73,16 @@
     // change the positions and queues, never the history of this decision.
     const shortlist = offers.slice(0, 3).map(offer => {
       const agent = agents.find(a => a.id === offer.robotId);
-      return { ...offer, load:agent.load, distance:distance(agent, task.pickup) };
+      const battery = s.net ? { remaining:agent.remaining, hops:agent.hops } : {};
+      return { ...offer, load:agent.load, distance:distance(agent, task.pickup), ...battery };
     });
     log(s, 'handover', winner, task, {
       from:previous.id, bids:offers.length, cost:offers[0].cost,
-      offers:shortlist,
+      offers:shortlist, ...details, ...(s.net ? {hops:shortlist[0].hops} : {}),
     });
   }
 
-  function fail(s, id) {
+  function fail(s, id, reason) {
     if (s.finished || !Number.isInteger(id) || id < 1 || id > s.drones.length) return false;
     const d = s.drones[id - 1];
     if (!airborne(d) && !(d.state === 'done' && d.queue.length)) return false;
@@ -87,12 +95,13 @@
       held:false, heldBy:null, avoiding:false, neighbors:0, density:0 });
     d.queue.length = 0;
     s.stats.failed++;
-    log(s, 'failed', d, task);
+    log(s, 'failed', d, task, reason ? {reason} : {});
     // Rebid one request at a time so the next round includes the new load.
     for (const taskId of released) release(s, taskOf(s, taskId), d);
     if (s.stats.failed === s.drones.length) {
       s.stranded = s.finished = true;
-      log(s, 'stranded', d, task);
+      if (s.net) s.endReason = 'failed';
+      log(s, 'stranded', d, task, s.net ? {reason:s.endReason} : {});
     }
     return true;
   }
@@ -177,6 +186,12 @@
     for (const d of s.drones) {
       if (d.state !== 'done' || !d.queue.length) continue;
       const task = taskOf(s, d.queue[0]);
+      // Detours during the first flight may have changed the estimate.
+      if (s.net && !network.canLaunch(d, task)) {
+        d.queue.shift();
+        release(s, task, d);
+        continue;
+      }
       const path = pathFor(d, task);
       if (occupied.some(other => overlap(path, other, diameter + 2))) continue;
       occupied.push(path);
@@ -189,7 +204,7 @@
     }
   }
 
-  const api = { plan, attach, fail, beforeStep, arrive, complete, launch };
+  const api = { plan, attach, fail, beforeStep, arrive, complete, launch, estimate, award };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else globalThis.HiveRelay = api;
 })();
