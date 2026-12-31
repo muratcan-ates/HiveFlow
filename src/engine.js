@@ -430,10 +430,19 @@
     if (!inTransit || !recovery) sense(s.drones);
   }
 
-  function create({ count = 36, scenario = 'balanced', adaptive, mode,
-    densityOverride = null, autoFail = true, autoOutage = true,
-    policy = 'dance', autoSurge = true, target = 100, ports = 12,
-    power = scenario === 'recharge' ? 'limited' : 'mixed' } = {}) {
+  // Drills replay operator actions on the same simulation clock as manual
+  // runs. Defaults are fixed so an unrelated control cannot change a drill.
+  function create(options = {}) {
+    const { drill = 'none' } = options;
+    if (!['none','handover','scout'].includes(drill)) throw new RangeError('Unknown drill');
+    const { count = 36, scenario = 'balanced', adaptive, mode:requestedMode,
+      densityOverride = null, autoFail = true, autoOutage = true,
+      policy = 'dance', autoSurge = true, target = 100, ports = 12,
+      power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : {
+        scenario:'continuous', count:12, power:'full', autoFail:drill === 'handover',
+        autoOutage:false, autoSurge:false,
+      };
+    let mode = requestedMode;
     if (!Number.isInteger(count) || count < 1 || count > 100) {
       throw new RangeError('count must be an integer from 1 to 100');
     }
@@ -479,7 +488,7 @@
     const moves = drones.map(() => ({ x:0, y:0, dx:0, dy:0, brake:0, risk:0, avoiding:false, heldBy:null }));
     let ticks = 0, remainder = 0, survey;
     const s = {
-      time: 0, drones, zones, stats, scenario, mode, adaptive: mode !== 'off', densityOverride,
+      time: 0, drones, zones, stats, scenario, drill, mode, adaptive: mode !== 'off', densityOverride,
       hive: { ...HIVE },
       disruption: scenario === 'braking' ? { id: front.id, start: 9, end: 11.5 } : null,
       corridor: scenario === 'corridor' ? { ...GATE } : null, finished: false,
@@ -490,6 +499,7 @@
           remainder -= DT;
           s.time = ++ticks * DT;
           tick(s, frames, controls, survey, moves, remainder < DT - 1e-10);
+          if (drill === 'scout' && s.time === 13) s.fail(1);
         }
       },
     };
@@ -519,6 +529,8 @@
         sense(s.drones);
       }
     }
+    if (drill === 'handover') for (let id=6; id<=12; id++) s.mute(id,true);
+    if (drill === 'scout') for (let id=5; id<=12; id++) s.fail(id);
     return s;
   }
 

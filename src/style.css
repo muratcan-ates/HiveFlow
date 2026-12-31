@@ -636,3 +636,34 @@ button:disabled,select:disabled{cursor:default}
   .large.continuous #networkBar,.large.continuous #scoutBar{display:none}
   .large.continuous #operationBar{display:flex;padding-block:4px}
 }
+
+/* Keep the drill and its outcome together, also on narrow screens. */
+.continuous>.stage,.continuous>#drillBar,.continuous>.timeline{order:-1}
+#drillBar{display:grid;grid-template-columns:auto 148px minmax(0,1fr);align-items:center;gap:11px;padding:9px 15px;background:#10223b;border-bottom:1px solid #334861}
+#drillBar label{display:flex;align-items:center;gap:7px;font-weight:600;font-size:14px}
+#drillBar label svg{color:var(--yellow);width:17px}
+#drill{font-size:14px;height:38px;background:#0a192e;color:#d8edff;border-color:#416286;padding-inline:11px 27px}
+#drillBar .select svg{width:16px;right:8px;top:10px}
+#drillHint{font-size:13px;line-height:1.4;color:#c2d3ed;padding-left:13px;border-left:1px solid #375170;min-height:2.8em}
+#drillStatus{display:block;color:var(--mint);font-weight:600}
+#drillBar.pending #drillStatus{color:#ffb581}
+#operationReport dd{overflow-wrap:anywhere}
+@media(max-width:1150px){
+  #drillBar{padding-inline:12px;gap:8px;grid-template-columns:auto 139px minmax(0,1fr)}
+  #drillHint{font-size:12px;padding-left:10px}
+}
+@media(max-width:670px){
+  #drillBar{grid-template-columns:auto minmax(0,1fr);gap:6px 12px;padding:8px 13px}
+  #drillBar label{font-size:13px}
+  #drillBar .select{width:min(165px,100%);justify-self:end}
+  #drillHint{grid-column:1/-1;padding-left:0;border:0}
+  #drillStatus{display:inline;margin-right:6px}
+  #drillStatus::after{content:" ·"}
+}
+@media(max-width:369px){
+  #drillBar{padding-inline:9px;column-gap:6px}
+  #drillBar label svg{display:none}
+}
+@media(max-height:590px){
+  .large #drillBar{display:none}
+}

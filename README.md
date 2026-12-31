@@ -6,6 +6,19 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında, tek düzlemde hareket eden robotları kullanıyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 0.8 · Görev devri ve geçici keşif
+
+`index.html` dosyasını aç. **Sürekli operasyon → Arıza deneyi** menüsünden bir koşu seç ve **Sonuca git** düğmesine bas. **Görevler → Devir ve roller** filtresinde robotların hangi kararı ne zaman aldığını görebilirsin.
+
+| Deney | Ne oluyor? | Sonuç |
+| --- | --- | --- |
+| Kapsül devri | Yedi taşıyıcının radyosu kapalıyken HF-004 arızalanıyor. | B·35’in devir beklemesi 5.651,47 saniyeden 51,17 saniyeye indi. Kapsül ikinci sırada teslim edildi. |
+| Son taşıyıcı | Tek taşıyıcı HF-004, kaybolan keşifçinin görevini geçici olarak üstleniyor. | İki ek ihtiyaç keşfedildi. HF-004 taşıyıcı rolüne dönerek 102 kapsülü de teslim etti. |
+
+**Dengeli dans** seçeneği, atama bekleyen bölgelerin sinyal gücüyle ne kadar süredir atlandığını birlikte değerlendirir. 100 robot ve 1.000 kapsüllük standart deneyde B bölgesinde iki su teslimi arasındaki en uzun süre 379,20 saniyeden 48,37 saniyeye düştü. Öncelikli C bölgesinin 200. kapsülü 150,06 saniye daha geç ulaştı. Varsayılan seçenek **Dans sinyali** olarak kaldı.
+
+[Arıza koşulları, bölgelere göre karşılaştırma ve testler](docs/dayaniklilik.md)
+
 ## 0.7 · Sürekli operasyon
 
 **100 robot 1.000 kapsülü nasıl teslim eder?** Üç robot bölgeleri tarar. Diğer 97 robot yeni kapsülleri yükler, teslim eder, kovandaki kendi yerlerine döner ve şarj sırasına girer. Dolumu biten taşıyıcı yeniden görev alabilir.
@@ -150,6 +163,7 @@ HTML, CSS ve JavaScript ile çalışır. Test ve derleme için Node.js 20 veya �
 
 ```sh
 node --test
+node scripts/resilience.js
 node scripts/operation-sweep.js
 node scripts/discovery-sweep.js
 node scripts/charging-sweep.js

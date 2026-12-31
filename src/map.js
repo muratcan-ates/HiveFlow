@@ -164,7 +164,7 @@ function flightMap(canvas, controls) {
     for (const z of s.zones) {
       if (z.detected) {
         if (z.demand && controls.routes.checked) {
-          const strength = policy === 'dance' && strongest && !s.net.blackout ? z.signal / strongest : 0;
+          const strength = policy !== 'roundRobin' && strongest && !s.net.blackout ? z.signal / strongest : 0;
           drawRoutes(s,z,strength);
         }
         continue;
@@ -479,6 +479,10 @@ function flightMap(canvas, controls) {
       } else if (d.state === 'returning' && !s.operation) {
         disk(x,y,16,null,dark,6);
         disk(x,y,16,null,gold,3);
+      } else if (s.operation && s.net.reservations.has(d.id)) {
+        ctx.setLineDash([5,4]);
+        disk(x,y,14,null,assigned,3);
+        ctx.setLineDash([]);
       } else if (d.queue.length || (d.taskId && s.tasks[d.taskId-1].transfers)) {
         disk(x,y,15,'#57f1d41a',dark,5);
         disk(x,y,15,null,assigned,2.8);

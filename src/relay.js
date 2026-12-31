@@ -143,6 +143,8 @@
         if (d.state === 'flight' && (!front || d.x > front.x)) front = d;
       }
       if (front) s.fail(front.id);
+      else if (s.discovery) s.events.push({ type:'skippedFailure', time:s.time, robotId:null,
+        taskId:null, target:null, from:null, bids:0, reason:'noFlight' });
     }
   }
 

@@ -11,9 +11,11 @@
   const standby = d => d.role === 'carrier' && d.state === 'done' && !d.target && !d.queue.length;
   const position = ({x,y}) => ({x,y});
   const MAX_NEEDS = 100;
+  const MAX_SKIPS = 5;
   const FIRST_WAVE = 14;
   const SURGE_AT = 22;
   const GRACE = 5;
+  const REVISIT_WAVES = 4;
   const ENTRY = 245;
   const LIMIT = 920;
 
@@ -61,10 +63,16 @@
     // Absolute observations make a retransmission or a new scout idempotent.
     const delta = packet.total - z.demand;
     if (delta <= 0) return;
+    // Measure only the new part of this packet, even when a later observation
+    // or a replacement scout merged multiple batches before transmission.
+    const oldestWait = s.time-record.firstSeen[z.demand];
+    const latestWait = s.time-record.firstSeen[packet.total-1];
+    let totalWait = 0;
     for (let i = z.demand; i < packet.total; i++) {
+      totalWait += s.time-record.firstSeen[i];
       s.tasks.push({ id:s.tasks.length+1, target:z.id, zoneIndex:record.index,
         slot:s.operation ? null : record.slots[i], status:'waiting', wave:null, owner:null, originalOwner:null,
-        bids:0, pickup:null, transfers:0, reportedAt:s.time });
+        bids:0, pickup:null, transfers:0, observedAt:record.firstSeen[i], reportedAt:s.time });
     }
     z.announcedAt ??= s.time;
     z.demand = packet.total;
@@ -75,7 +83,7 @@
     z.signal = strength(z);
     event(s,'reported',{ robotId:z.scoutId, target:z.id, amount:delta, total:z.demand,
       priority:z.priority, signal:z.signal, bearing:z.bearing, distance:z.distance,
-      wait:s.time-packet.observedAt, hops:packet.path.length-1 });
+      wait:totalWait/delta, oldestWait, latestWait, hops:packet.path.length-1 });
   }
 
   function observe(s,z,record) {
@@ -90,10 +98,16 @@
     if (record.total > record.seen) {
       const previous = record.seen;
       record.seen = record.total;
-      record.observedAt = s.time;
+      // firstSeen is a measurement log only. It cannot restore lost radio
+      // packets or let dispatch learn about a need before the report arrives.
+      const amount = record.seen-record.firstSeen.length;
+      const repeated = record.seen-previous-amount;
+      for (let i=0; i<amount; i++) record.firstSeen.push(s.time);
+      s.discovery.observed += amount;
+      s.discovery.repeated += repeated;
       z.detected = record.seen;
       z.discoveredAt ??= s.time;
-      event(s,'detected',{ robotId:scout.id, target:z.id, amount:record.seen-previous,
+      event(s,'detected',{ robotId:scout.id, target:z.id, amount, repeated,
         total:record.seen, priority:record.priority });
     }
     if (record.packet && s.time + 1e-9 >= record.packet.until) {
@@ -102,29 +116,56 @@
     }
     if (!record.packet && record.seen > z.demand && scout.hops != null) {
       record.packet = { total:record.seen, priority:record.priority,
-        observedAt:record.observedAt, path:s.net.routes.get(scout.id),
+        path:s.net.routes.get(scout.id),
         until:s.time + network.HOP*scout.hops };
     }
   }
 
-  // Pick a quota one capsule at a time. A strong source fades as its need is
-  // met. The round-robin control changes only this ordering, not flight rules.
+  // Smooth weighted round robin, using the live dance signal as a weight.
+  // Carry the fractional credit between waves. A missed slot counts only
+  // while the zone has reported work, never during a network blackout alone.
+  function fairChoice(zones) {
+    const live = zones.filter(z => z.waiting > 0);
+    if (!live.length) return -1;
+    const total = live.reduce((n,z) => n+z.signal,0);
+    for (const z of live) z.credit += z.signal/total;
+    const oldest = live.reduce((a,b) => b.skips > a.skips ? b : a);
+    const best = oldest.skips >= MAX_SKIPS ? oldest :
+      live.reduce((a,b) => b.credit > a.credit ? b : a);
+    for (const z of live) {
+      if (z !== best) z.skips++;
+      else {
+        z.skips = 0;
+        z.credit = z.waiting === 1 ? 0 : z.credit-1;
+      }
+    }
+    return zones.indexOf(best);
+  }
+
+  // Only recruitment order varies. Flight, bidding and charging rules stay
+  // the same for all three policies.
+  function nextZone(s,waiting,covered) {
+    const {policy,cursor} = s.discovery;
+    if (policy === 'fairDance') return fairChoice(s.zones);
+    const firstPass = policy === 'dance' && waiting.some((jobs,k) => jobs.length && !covered[k]);
+    let index = -1;
+    for (let j=0; j<s.zones.length; j++) {
+      const k = policy === 'dance' ? j : (cursor+j) % s.zones.length;
+      if (!waiting[k].length || (firstPass && covered[k])) continue;
+      if (policy === 'roundRobin') return k;
+      if (index === -1 || s.zones[k].signal > s.zones[index].signal) index = k;
+    }
+    return index;
+  }
+
   function recruit(s, count) {
     const info = s.discovery;
     const selected = [];
     const waiting = s.zones.map(z => s.tasks.filter(t => t.target === z.id && t.status === 'waiting'));
-    // A single large backlog should not monopolize every aircraft. Give
-    // each reported sector a first slot, ordered by signal if space is tight.
+    // The original dance rule covers every sector once when capacity permits.
     const covered = s.zones.map(z => z.delivered+z.assigned > 0);
     while (selected.length < count) {
-      let index = -1;
-      const firstPass = info.policy === 'dance' && waiting.some((jobs,k) => jobs.length && !covered[k]);
-      for (let j = 0; j < s.zones.length; j++) {
-        const k = info.policy === 'dance' ? j : (info.cursor+j) % s.zones.length;
-        if (!waiting[k].length || (firstPass && covered[k])) continue;
-        if (index === -1 || s.zones[k].signal > s.zones[index].signal) index = k;
-        if (info.policy === 'roundRobin') break;
-      }
+      const index = nextZone(s,waiting,covered);
       if (index === -1) break;
       const z = s.zones[index];
       const task = waiting[index].shift();
@@ -182,34 +223,92 @@
     return true;
   }
 
-  function replaceScout(s) {
-    for (const zone of s.zones) {
+  // A relief scout may take a permanent post only while another connected
+  // carrier can serve the hive. A robot at a charger can still carry later.
+  // Let a committed carrier clear the flight plane even if its radio cuts out.
+  function hasCarrier(s,except) {
+    return s.drones.some(d => d !== except && d.state !== 'failed' &&
+      (d.temporaryScout || (d.role === 'carrier' && (d.hops != null || d.target))));
+  }
+
+  function replaceScout(s,records) {
+    const info = s.discovery;
+    for (const record of records) {
+      const zone = s.zones[record.index];
       if (s.drones[zone.scoutId-1].state !== 'failed') continue;
-      const candidates = s.drones.filter(d => standby(d) && d.hops != null &&
-        d.battery-network.travelCost(d,zone) >= s.net.reserve);
+      // Schedule patrols from public dispatch history only. Check once more
+      // when the known backlog drains, but never spin on an offline report.
+      if (record.lastSweep !== undefined && (info.wave === record.lastSweep ||
+          (info.wave < record.lastSweep + REVISIT_WAVES && s.zones.some(z => z.waiting)))) continue;
+      const entry = { x:ENTRY, y:zone.y };
+      const candidates = s.drones.filter(d => {
+        if (!standby(d) || d.hops == null || s.net.reservations.has(d.id)) return false;
+        // Budget the search strip and the trip home before leaving the pad.
+        const cost = s.operation ? network.travelCost(d,entry) + network.travelCost(entry,zone) +
+          network.travelCost(zone,d.home) : network.travelCost(d,zone);
+        return d.battery - cost >= s.net.reserve;
+      });
       if (!candidates.length) continue;
       const d = candidates.sort((a,b) => distance(a,zone)-distance(b,zone) || a.id-b.id)[0];
       const from = zone.scoutId;
+      if (s.operation) {
+        record.relief = { from };
+        d.temporaryScout = !hasCarrier(s,d);
+        if (d.temporaryScout) info.temporaryScans++;
+      }
       startScout(d,zone,70);
-      event(s,'replacement',{ from, robotId:d.id, target:zone.id });
+      event(s,'replacement',{ from, robotId:d.id, target:zone.id, temporary:!!d.temporaryScout });
       return true;
     }
     return false;
   }
 
+  function recallScout(s,record) {
+    const zone = s.zones[record.index];
+    const d = s.drones[zone.scoutId-1];
+    const relief = record.relief;
+    if (d.state !== 'watch') return;
+    if (!d.temporaryScout) {
+      // The original spare can disappear while its teammate is on watch.
+      if (s.net.blackout || hasCarrier(s) || d.hops == null) return;
+      d.temporaryScout = true;
+      s.discovery.temporaryScans++;
+    }
+    relief.until ??= s.time + GRACE;
+    const reported = record.seen === zone.demand && !record.packet;
+    if (!reported && s.time < relief.until) return true;
+    // Restore the uncovered sector. Its next visit must make a fresh
+    // observation. Preserve acknowledged quantities and the real position.
+    record.packet = record.relief = null;
+    record.seen = zone.demand;
+    record.lastSweep = s.discovery.wave;
+    zone.scoutId = relief.from;
+    d.temporaryScout = false;
+    d.role = 'carrier';
+    // A done carrier with a target enters the normal return/charge pipeline.
+    d.state = 'done';
+    s.discovery.resumed++;
+    event(s,'resumed',{ robotId:d.id, target:zone.id, from:relief.from,
+      reason:reported ? 'reported' : 'timeout' });
+  }
+
   function attach(s, policy, autoSurge, lattice) {
     if (s.drones.length < 4) throw new RangeError('Discovery needs three scouts and at least one carrier');
-    if (!['dance','roundRobin'].includes(policy)) throw new RangeError('Unknown recruitment policy');
+    if (!['dance','roundRobin'].includes(policy) && !(s.operation && policy === 'fairDance')) {
+      throw new RangeError('Unknown recruitment policy');
+    }
     if (typeof autoSurge !== 'boolean') throw new TypeError('autoSurge must be a boolean');
     const carriers = s.drones.length-3;
     const hub = s.operation;
     const surge = hub ? Math.floor(hub.target/10) : Math.max(1,Math.floor(carriers/8));
     let planned = autoSurge ? surge : 0;
+    let drillExtra = s.drill === 'scout' ? 2 : 0;
     const base = hub ? hub.target-planned : Math.max(3, Math.floor(2*carriers/3));
     let total = base;
     let idleSince = null;
     const info = s.discovery = { radius:80, scoutCount:3, wave:0, waveSize:Math.ceil(carriers/2),
-      pending:0, reported:0, autoSurge, policy, cursor:0 };
+      observed:0, repeated:0,
+      pending:0, reported:0, autoSurge, policy, cursor:0, temporaryScans:0, resumed:0 };
     for (const d of s.drones) {
       Object.assign(d,{ role:'carrier', state:'done', taskId:null, leg:null,
         target:null, slot:null, queue:[] });
@@ -221,9 +320,9 @@
       Object.assign(d,{x:ENTRY,y:z.y});
       startScout(d,z,[65,55,35][index]);
       Object.assign(z,{ delivered:0, demand:0, detected:0, waiting:0, assigned:0, priority:0,
-        signal:0, discoveredAt:null, announcedAt:null, distance:null, bearing:null });
+        signal:0, credit:0, skips:0, discoveredAt:null, announcedAt:null, distance:null, bearing:null });
       return { index, total:Math.floor(base/3)+(index < base%3 ? 1 : 0), priority:3-index,
-        seen:0, observedAt:null, packet:null, slots:lattice(z,MAX_NEEDS,18,3) };
+        seen:0, firstSeen:[], packet:null, slots:lattice(z,MAX_NEEDS,18,3) };
     });
     s.stats.minDistance = Math.min(s.zones[1].y-s.zones[0].y,s.zones[2].y-s.zones[1].y);
 
@@ -231,13 +330,13 @@
       const record = records[s.zones.findIndex(z => z.id === target)];
       record.total += amount;
       if (reason === 'automatic') record.priority = 4;
-      if (hub && reason === 'manual') hub.target += amount;
+      if (hub && reason !== 'automatic') hub.target += amount;
       total += amount;
       idleSince = null;
       event(s,'surge',{ target, amount, reason });
     }
     s.canAddNeed = (target,amount=2) => !s.finished && s.zones.some(z => z.id === target) &&
-      Number.isInteger(amount) && amount > 0 && total+amount+planned <= (hub ? 1200 : MAX_NEEDS);
+      Number.isInteger(amount) && amount > 0 && total+amount+planned+drillExtra <= (hub ? 1200 : MAX_NEEDS);
     s.addNeed = (target,amount=2) => {
       if (!s.canAddNeed(target,amount)) return false;
       add(target,amount,'manual');
@@ -252,7 +351,14 @@
         }
         // A failed scout cannot transmit a cached reading. A replacement
         // must fly to the sector and observe it again, including any updates.
-        if (s.drones[z.scoutId-1].state === 'failed') record.seen = z.demand;
+        const scout = s.drones[z.scoutId-1];
+        if (scout.state === 'failed') {
+          record.seen = z.demand;
+          if (record.relief) {
+            record.relief = null;
+            scout.temporaryScout = false;
+          }
+        }
       }
     }
 
@@ -270,12 +376,20 @@
     let latestEvent = -1;
     function update(frames,diameter) {
       if (s.finished) return;
+      if (drillExtra && s.time >= 18) {
+        add('A',drillExtra,'drill');
+        drillExtra = 0;
+      }
       if (planned && s.time >= SURGE_AT) {
         add('C',planned,'automatic');
         planned = 0;
       }
       checkPaths();
-      for (const record of records) observe(s,s.zones[record.index],record);
+      let awaitingReport = false;
+      for (const record of records) {
+        observe(s,s.zones[record.index],record);
+        if (record.relief && recallScout(s,record)) awaitingReport = true;
+      }
       // A long mission can have 1,200 tasks. Only rescan the ledger on
       // transitions, including the per-drop records of continuous service.
       if (!hub || latestEvent !== s.events.length) {
@@ -283,7 +397,7 @@
         latestEvent = s.events.length;
       }
       if (s.time >= (hub ? 120000 : 300)) return stop('timeout');
-      const busy = hub ? operation.busy(s) :
+      const busy = hub ? awaitingReport || operation.busy(s) :
         s.drones.some(d => d.state === 'flight' || d.state === 'drop' || d.state === 'scouting');
       if (busy) {
         idleSince = null;
@@ -296,7 +410,14 @@
         return;
       }
       if (hub && operation.recover(s,diameter)) return;
-      if (replaceScout(s)) {
+      // This flight plane is exclusive. A new departure would delay even
+      // a reserved responder until the whole group returned. Hold the plane
+      // only while an actual, reachable, energy-feasible bid is in flight.
+      if (hub && s.net.reservations.size) {
+        idleSince = null;
+        return;
+      }
+      if (replaceScout(s,records)) {
         refreshTotals(s);
         return;
       }

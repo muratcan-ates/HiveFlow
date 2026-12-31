@@ -16,7 +16,7 @@
   const totalTasks = () => s.discovery ? s.tasks.length : count;
   const objective = () => s.operation?.target ?? totalTasks();
   const waitingTasks = () => s.zones.reduce((n,z) => n + z.waiting,0);
-  const scoutRole = d => d.role === 'scout' ? 'Keşif' : 'Taşıyıcı';
+  const scoutRole = d => d.temporaryScout ? 'Geçici keşif' : d.role === 'scout' ? 'Keşif' : 'Taşıyıcı';
   const policyName = () => $('policy').selectedOptions[0].textContent;
   const zoneTypes = { A: 'Sağlık malzemesi', B: 'İçme suyu', C: 'Gıda paketi' };
   const accents = { A: 'mint', B: 'blue', C: 'purple' };
@@ -44,6 +44,7 @@
   let count = Number(document.querySelector('[data-count][aria-pressed=true]').dataset.count);
   let samples, sampledSecond, sampledEvents, tooltipId;
   let selectedId = null, selectable = '', initialBids;
+  let previousPlan = null, watch;
 
   for (const [id, name] of Object.entries(zoneTypes)) {
     const row = document.createElement('div');
@@ -75,8 +76,51 @@
     if (scenario === 'continuous') {
       options.target = Number($('target').value);
       options.ports = Number($('ports').value);
+      options.drill = $('drill').value;
     }
     return options;
+  }
+
+  function applyPlan(plan) {
+    count = plan.count;
+    for (const button of $$('[data-count]')) {
+      button.setAttribute('aria-pressed',String(Number(button.dataset.count) === count));
+    }
+    for (const button of $$('[data-response]')) {
+      button.setAttribute('aria-pressed',String(button.dataset.response === plan.mode));
+    }
+    $('battery').value = plan.power;
+    $('policy').value = plan.policy;
+    $('target').value = plan.target;
+    $('ports').value = plan.ports;
+    $('autoFail').checked = plan.autoFail;
+    $('autoBlackout').checked = plan.autoOutage;
+    $('autoSurge').checked = plan.autoSurge;
+  }
+
+  function changeDrill() {
+    const drill = $('drill').value;
+    if (drill === 'none') {
+      if (previousPlan) applyPlan(previousPlan);
+      previousPlan = null;
+    } else {
+      // Keep the original controls when switching directly between drills.
+      previousPlan ??= settings();
+      applyPlan({ count:12, mode:'density', policy:'dance', power:'full', target:100, ports:12,
+        autoFail:drill === 'handover', autoOutage:false, autoSurge:false });
+    }
+    reset();
+    text('announce',$('drill').selectedOptions[0].textContent + ' hazır. ' + $('drillHint').innerText);
+  }
+
+  function editPlan() {
+    // Editing a preset creates a normal run without scheduled drill events.
+    if (previousPlan) {
+      previousPlan = null;
+      $('drill').value = 'none';
+      text('announce','Plan değişti. Arıza deneyinden çıkıldı.');
+    }
+    reset();
   }
 
   function syncControls() {
@@ -130,11 +174,13 @@
     const task = e.taskId == null ? '' : e.target + '·' + e.taskId;
     const power = Number.isFinite(e.battery) ? 'Pil ' + pct(e.battery) : '';
     switch (e.type) {
-      case 'detected': return [robot + ' ihtiyaç tespit etti',
-        e.target + ' bölgesi · ' + e.amount + ' yeni kapsül · Öncelik ' + e.priority];
+      case 'detected': return [robot + (e.repeated ? ' yeniden taradı' : ' ihtiyaç tespit etti'),
+        [e.target + ' bölgesi',e.amount && e.amount + ' yeni kapsül',
+          e.repeated && e.repeated + ' tekrar gözlem','Öncelik ' + e.priority].filter(Boolean).join(' · ')];
       case 'reported': return [e.target + ' raporu kovana ulaştı',
-        robot + ' · ' + e.amount + ' kapsül · ' + decimal(e.wait) + ' sn' +
-        (detailed ? ' · ' + Math.round(e.bearing) + '° · ' + Math.round(e.distance) +
+        robot + ' · ' + e.amount + ' kapsül · Ort. ' + decimal(e.wait) + ' sn' +
+        (detailed ? ' · En eski ' + decimal(e.oldestWait) + ' sn · En yeni ' + decimal(e.latestWait) +
+          ' sn · ' + Math.round(e.bearing) + '° · ' + Math.round(e.distance) +
           ' br · Sinyal ' + decimal(e.signal) : '')];
       case 'wave': return [e.wave + '. dalga yola çıktı',
         e.amount + ' taşıyıcı · A ' + e.allocations.A + ' · B ' + e.allocations.B + ' · C ' + e.allocations.C];
@@ -142,10 +188,14 @@
       case 'sortie': return [robot + (e.recovery ? ' kurtarma uçuşunda' : e.reload ? ' yeni yükle kalktı' : ' kalktı'), task];
       case 'home': return [robot + ' kovana ulaştı', power];
       case 'delivered': return [robot + ' teslim etti', task];
-      case 'replacement': return [robot + ' keşfi devraldı',
+      case 'replacement': return [robot + (e.temporary ? ' geçici keşifte' : ' keşfi devraldı'),
         unit(e.from) + ' yerine · ' + e.target + ' bölgesi'];
+      case 'resumed': return [robot + ' yeniden taşıyıcı',
+        e.target + ' bölgesi · ' + (e.reason === 'timeout' ? 'Tarama süresi doldu' : 'Tarama tamamlandı')];
+      case 'skippedFailure': return ['Otomatik arıza atlandı', 'O anda uçuşta taşıyıcı yoktu'];
       case 'surge': return [e.target + ' bölgesinde ihtiyaç arttı',
-        e.amount + ' ek kapsül · ' + (e.reason === 'manual' ? 'Elle eklendi' : 'Otomatik artış')];
+        e.amount + ' ek kapsül · ' + (e.reason === 'manual' ? 'Elle eklendi' :
+          e.reason === 'drill' ? 'Arıza deneyi' : 'Otomatik artış')];
       case 'drain': return [robot + ' pil kaybı', pct(e.before) + ' → ' + pct(e.battery)];
       case 'recall': {
         const reason = e.reason === 'reserve' ? 'Pil yetersiz' :
@@ -166,7 +216,8 @@
       case 'pending': return [task + ' teklif bekliyor', 'Önceki taşıyıcı ' + robot];
       case 'failed': return [robot + ' devre dışı', [task,e.reason === 'battery' && 'Pil rezervi sınırında'].filter(Boolean).join(' · ')];
       case 'handover': return [e.from === e.robotId ? robot + ' görevini geri aldı' : unit(e.from) + ' → ' + robot,
-        detailed && s.net ? task : task + ' · ' + e.bids + ' teklif'];
+        detailed && s.net ? task : task + ' · ' + e.bids + ' teklif' +
+          (s.operation ? ' · ' + decimal(e.wait) + ' sn' : '')];
       case 'pickup': return [robot + ' kapsülü aldı', task];
       case 'recovered': return s.operation ? [robot + ' kapsülü kurtardı', task] :
         [robot + ' teslim etti', task + ' · Kurtarıldı'];
@@ -232,6 +283,47 @@
     return { returning, loading };
   }
 
+  function pendingAge() {
+    let oldest = null;
+    for (const request of s.net.requests.values()) {
+      if (oldest === null || request.time < oldest) oldest = request.time;
+    }
+    return oldest === null ? null : s.time-oldest;
+  }
+
+  function watchStatus() {
+    const { pending, reservations } = s.net;
+    if (s.stranded) return [strandedTitle(s.endReason), 'Ayrıntılar için Görevler ekranını aç.'];
+    if (pending) {
+      const candidate = reservations.keys().next().value;
+      const detail = candidate ? unit(candidate) + ' kurtarma için ayrıldı' : 'Uygun taşıyıcı bekleniyor';
+      return [pending + ' görev devir bekliyor',detail + ' · En uzun ' + decimal(pendingAge()) + ' sn'];
+    }
+    const temporary = s.drones.find(d => d.temporaryScout && d.state !== 'failed');
+    if (temporary) {
+      return [unit(temporary.id) + ' geçici keşifte',temporary.target + ' bölgesi taranıyor. Ardından taşımaya dönecek.'];
+    }
+    if (watch.last?.type === 'resumed') {
+      return [unit(watch.last.robotId) + ' yeniden taşıyıcı',
+        s.discovery.temporaryScans + ' geçici keşif · ' + s.discovery.resumed + ' role dönüş'];
+    }
+    if (watch.last?.type === 'handover') {
+      const e = watch.last, task = s.tasks[e.taskId-1];
+      return [taskLabel(task) + ' · ' + unit(e.from) + ' → ' + unit(e.robotId),
+        decimal(e.wait) + ' sn’de devredildi · ' + taskState(task)];
+    }
+    if (watch.skipped) return eventText(watch.skipped);
+    if (s.drill === 'scout') {
+      return ['Tek taşıyıcı kaldı','13. sn’de keşif robotu arızalanır. 18. sn’de A’ya 2 kapsül eklenir.'];
+    }
+    if (s.drill === 'handover') {
+      return ['Başlangıçta yedi radyo kapalı','20. sn’de bir taşıyıcı arızalanır. Görevi kimin aldığını izle.'];
+    }
+    if (s.finished) return ['Operasyon tamamlandı','Kayıtları Görevler ekranında inceleyebilirsin.'];
+    return s.time ? [policyName(),'Açık devir talebi yok.'] :
+      ['Görev devrini izle','Bir deney seçtiğinde plan 12 robotla başa alınır.'];
+  }
+
   function refreshOperation() {
     const { ports, docks, queue, cycles, reloads } = s.operation;
     const { returning, loading } = operationState();
@@ -242,9 +334,15 @@
     text('fullCharges',cycles);
     text('reloads',reloads);
     $('inQueue').classList.toggle('busy',queue.length > 0);
+    const [summary,detail] = watchStatus();
+    text('drillStatus',summary);
+    text('drillDetail',detail);
+    $('drillBar').classList.toggle('pending', s.net.pending > 0 || s.stranded);
   }
 
   function discoveryState(d) {
+    if (s.net.reservations.has(d.id)) return 'Kurtarmaya ayrıldı';
+    if (d.temporaryScout && d.state !== 'failed') return 'Geçici keşif';
     if (d.state === 'scouting') return 'Tarama uçuşu';
     if (d.state === 'watch') return 'Bölgeyi izliyor';
     if (d.state === 'done' && !d.target && !d.queue.length) return 'Kovanda hazır';
@@ -260,6 +358,7 @@
     if (!unassigned) return active;
     if (s.finished) return unassigned + ' açık görev';
     if (!z.waiting) return active + ' · Devir bekliyor';
+    if (s.discovery.policy === 'fairDance') return active + ' · ' + z.skips + ' kez atlandı';
     return active + ' · ' + (s.discovery.policy === 'dance' ?
       'Sinyal ' + decimal(z.signal) : unassigned + ' sırada');
   }
@@ -328,7 +427,8 @@
       selected ? unit(selected.id) + (selected.target ? ' · ' + selected.target + ' bölgesi' : '') +
       (selected.queue.length ? ' · ' + selected.queue.length + ' görev sırada' : '') :
       s.finished ? 'Yeni deneme için Tekrar düğmesine bas.' : 'Haritadan veya listeden bir robot seç.';
-    const role = selected && (s.discovery ? service[selected.state] || scoutRole(selected) : service[selected.state]);
+    const role = selected && (s.discovery ? (s.net.reservations.has(selected.id) ? 'Kurtarmaya ayrıldı' :
+      service[selected.state] || scoutRole(selected)) : service[selected.state]);
     text('faultHint',role ? role + ' · ' + hint : hint);
     text('failed',s.stats.failed);
     text('handovers',s.stats.handovers);
@@ -344,7 +444,8 @@
         s.discovery.reported + '/' + s.zones.length + ' bölge bildirildi' : open + ' kapsül teslim edilemedi';
     } else if (s.finished) {
       title = s.stats.delivered + ' kapsül teslim edildi';
-      detail = decimal(s.time) + ' sn · ' + (s.operation ? s.operation.returns + ' dönüş' : 'Tüm görevler tamamlandı');
+      detail = s.operation ? 'Son teslim ' + decimal(s.operation.lastDelivery) + ' sn · Kovan hazır ' + decimal(s.time) + ' sn' :
+        decimal(s.time) + ' sn · Tüm görevler tamamlandı';
     } else if (s.net?.blackout) {
       title = event?.type === 'pending' && s.drones[event.robotId-1].state === 'failed'
         ? unit(event.robotId) + ' devre dışı' : 'Ağ kesildi';
@@ -469,11 +570,35 @@
       row.push(op.target, op.ports, op.docks.length, op.queue.length, op.peakQueue,
         op.started, decimal(op.waitTotal), decimal(op.maxWait), returning, op.returns, op.cycles,
         loading, op.sorties, op.reloads, op.lastDelivery == null ? '' : decimal(op.lastDelivery));
+      const wait = pendingAge();
+      row.push(s.drill, s.net.pending, wait == null ? '' : decimal(wait), s.net.reservations.size,
+        watch.maxWait == null ? '' : decimal(watch.maxWait), s.discovery.temporaryScans, s.discovery.resumed,
+        ...zones.map(z => s.discovery.policy === 'fairDance' ? z.skips : ''));
+    }
+    if (s.discovery) {
+      row.push(s.discovery.observed, s.discovery.repeated, watch.skipped ? 'evet' : 'hayır',
+        totalTasks() ? decimal(watch.reportWait / totalTasks()) : '',
+        totalTasks() ? decimal(watch.oldestWait) : '');
     }
     return row;
   }
 
   function record() {
+    // Process only new events, including a complete handover inside one frame.
+    if (s.discovery) {
+      for (let i=sampledEvents;i<s.events.length;i++) {
+        const e = s.events[i];
+        if (e.type === 'handover') {
+          watch.maxWait = Math.max(watch.maxWait ?? 0,e.wait);
+          watch.last = e;
+        } else if (e.type === 'resumed') watch.last = e;
+        else if (e.type === 'skippedFailure') watch.skipped = e;
+        else if (e.type === 'reported') {
+          watch.reportWait += e.wait * e.amount;
+          watch.oldestWait = Math.max(watch.oldestWait,e.oldestWait);
+        }
+      }
+    }
     samples.push(sampleRow());
     sampledSecond = Math.floor(s.time);
     sampledEvents = s.events?.length ?? 0;
@@ -496,7 +621,7 @@
     theatre.classList.toggle('recharge',Boolean(s.charging));
     theatre.classList.toggle('discovery',Boolean(s.discovery));
     theatre.classList.toggle('continuous',Boolean(s.operation));
-    for (const id of ['operationBar','operationControls','operationReport','eventControls','toEnd']) {
+    for (const id of ['operationBar','operationControls','operationReport','eventControls','toEnd','drillBar','fairDance','serviceReport']) {
       $(id).hidden = !s.operation;
     }
     for (const button of $$('[data-speed]')) {
@@ -525,6 +650,7 @@
     initialBids = s.tasks?.reduce((sum,task) => sum + task.bids,0);
     selectable = null;
     selectedId = null;
+    watch = { last:null, skipped:null, maxWait:null, reportWait:0, oldestWait:0 };
     sampledEvents = 0;
     samples = [];
     record();
@@ -558,7 +684,7 @@
       fastForward = playing = false;
       syncControls();
       text('announce',s.stranded ? 'Eksik teslim. ' + strandedTitle(s.endReason) + '.' :
-        s.stats.delivered+' kapsül '+decimal(s.time)+' saniyede teslim edildi. Temas '+s.stats.collisions+'.');
+        s.stats.delivered+' kapsül '+decimal(s.operation?.lastDelivery ?? s.time)+' saniyede teslim edildi. Temas '+s.stats.collisions+'.');
     } else frame = requestAnimationFrame(animate);
   }
 
@@ -600,7 +726,7 @@
       onChange(button.dataset[key]);
     }));
   }
-  bindChoice('count', n => { count = Number(n); reset(); });
+  bindChoice('count', n => { count = Number(n); editPlan(); });
   bindChoice('speed', n => {
     speed = Number(n);
     fastForward = false;
@@ -612,18 +738,17 @@
     if (!playing) togglePlay();
     else syncControls();
   });
-  bindChoice('response', reset);
+  bindChoice('response', editPlan);
+  $('drill').addEventListener('change',changeDrill);
   $('scenario').addEventListener('change',() => {
+    if (previousPlan) applyPlan(previousPlan);
+    if ($('scenario').value !== 'continuous' && $('policy').value === 'fairDance') $('policy').value = 'dance';
     $('battery').value = $('scenario').value === 'recharge' ? 'limited' : 'mixed';
-    reset();
+    editPlan();
   });
-  $('autoFail').addEventListener('change',reset);
-  $('autoBlackout').addEventListener('change',reset);
-  $('battery').addEventListener('change',reset);
-  $('target').addEventListener('change',reset);
-  $('ports').addEventListener('change',reset);
-  $('policy').addEventListener('change',reset);
-  $('autoSurge').addEventListener('change',reset);
+  for (const id of ['autoFail','autoBlackout','battery','target','ports','policy','autoSurge']) {
+    $(id).addEventListener('change',editPlan);
+  }
   for (const button of $$('[data-need]')) button.addEventListener('click', () => {
     if (!s.discovery || !s.addNeed(button.dataset.need,2)) return;
     record();
@@ -756,22 +881,41 @@
       text('scoutSummary', policyName() + ' · ' + scoutCount + ' keşif robotu · ' +
         (count - s.stats.failed - scoutCount) + ' taşıyıcı · ' + reported + '/' + s.zones.length +
         ' bölge bildirildi · ' + wave + ' dalga' + (pending ? ' · ' + pending + ' kapsül için iletim bekleniyor' : ''));
-      $('reportRows').replaceChildren(...s.zones.map(z => {
+      text('observationSummary',s.discovery.observed + ' yeni ihtiyaç · ' + s.discovery.repeated + ' tekrar gözlem' +
+        (totalTasks() ? ' · İlk tespitten rapora ortalama ' + decimal(watch.reportWait / totalTasks()) +
+          ' sn · En uzun ' + decimal(watch.oldestWait) + ' sn' : ''));
+      function zoneRow(z,values) {
         const row = document.createElement('tr');
         const name = document.createElement('th');
         name.scope = 'row';
         name.textContent = z.id;
         name.style.color = 'var(--' + accents[z.id] + ')';
         row.append(name);
-        for (const value of [z.demand,z.assigned,z.delivered,decimal(z.signal)]) {
+        for (const value of values) {
           row.insertCell().textContent = z.demand ? value : '—';
         }
         return row;
-      }));
+      }
+      $('reportRows').replaceChildren(...s.zones.map(z =>
+        zoneRow(z,[z.demand,z.assigned,z.delivered,decimal(z.signal)])));
+      if (s.operation) {
+        const duration = n => n === null ? '—' : decimal(n) + ' sn';
+        $('serviceRows').replaceChildren(...s.zones.map(z => zoneRow(z,[
+          duration(z.service.first),z.service.by300,duration(z.service.longestGap),
+        ])));
+      }
     }
     if (s.operation) {
       const op = s.operation;
       const average = op.started ? decimal(op.waitTotal / op.started) + ' sn' : '—';
+      text('maxHandover',watch.maxWait == null ? '—' : decimal(watch.maxWait) + ' sn');
+      text('temporaryScans',s.discovery.temporaryScans);
+      text('resumed',s.discovery.resumed);
+      const pending = pendingAge();
+      text('rescueSummary', $('drill').selectedOptions[0].textContent + ' · ' + s.stats.recovered +
+        ' kurtarılan kapsül · ' + net.pending + ' bekleyen devir' +
+        (pending === null ? '' : ' · En eski talep ' + decimal(pending) + ' sn · Ayrılan taşıyıcı ' + net.reservations.size) +
+        (watch.skipped ? ' · Uçuşta taşıyıcı olmadığı için otomatik arıza atlandı.' : ''));
       text('portUsage',op.docks.length + ' / ' + op.ports);
       text('peakQueue',op.peakQueue + ' robot');
       text('maxWait',op.started ? decimal(op.maxWait) + ' sn' : '—');
@@ -800,7 +944,7 @@
       if (d.role === 'scout' && d.state !== 'failed') cell.textContent = d.target + ' · ' + cell.textContent;
       if (d.charges || d.sorties) {
         const note = document.createElement('small');
-        note.textContent = d.charges + ' tam dolum' + (s.operation ? ' · ' + d.sorties + ' kalkış' : '');
+        note.textContent = d.charges + ' tam dolum' + (s.operation ? ' · ' + d.sorties + ' taşıma uçuşu' : '');
         cell.append(note);
       }
       return row;
@@ -858,6 +1002,8 @@
   // Long operations produce thousands of events. Page the snapshot in the
   // dialog while leaving every event available in the CSV.
   const hubEvents = new Set(['returning','home','waiting','charging','charged','loading']);
+  const rescueEvents = new Set(['failed','skippedFailure','pending','handover','pickup','recovered',
+    'replacement','resumed','stranded']);
   const eventLimit = 40, taskLimit = 100;
   let eventRows, taskRows, eventOffset, taskOffset;
   function historyPage(offset) {
@@ -894,6 +1040,7 @@
     eventRows = s.events.filter(e => {
       if (!s.operation || group === 'all') return true;
       if (group === 'hub') return hubEvents.has(e.type);
+      if (group === 'rescue') return rescueEvents.has(e.type);
       return !hubEvents.has(e.type) && e.type !== 'delivered' && e.type !== 'sortie';
     }).reverse();
     historyPage(0);
@@ -935,7 +1082,7 @@
     text('ledgerStats',clock(s.time) + ' · ' + s.stats.delivered + '/' + (objective() || '—') +
       ' teslim · ' + s.stats.handovers + ' ' + action +
       (s.discovery ? '' : ' · İlk dağıtımda ' + initialBids + ' teklif'));
-    $('eventGroup').value = 'mission';
+    $('eventGroup').value = s.operation && s.drill !== 'none' ? 'rescue' : 'mission';
     filterHistory();
     taskRows = s.tasks.slice().sort((a,b) => (b.status === 'open') - (a.status === 'open') ||
       b.transfers - a.transfers || a.id - b.id);
@@ -1030,13 +1177,17 @@
       (s.discovery ? ';dagitim;otomatik_artis;kesif_robotu;tasiyici;bildirilen_bolge;iletim_bekleyen_kapsul;dalga;bildirilen_ihtiyac;atama_bekleyen' +
         s.zones.map(({id}) => ['tespit','ihtiyac','gorevde','oncelik','sinyal'].map(k => ';'+id+'_'+k).join('')).join('') : '') +
       (s.operation ? ';kapsul_hedefi;sarj_noktasi;sarjda;sarj_sirasi;en_uzun_sira;baslayan_sarj;toplam_bekleme_sn;en_uzun_bekleme_sn' +
-        ';donuste;kovana_donus;tam_dolum;yuklemede;tasiyici_kalkisi;yeni_yukle_kalkis;son_teslim_sn' : '');
+        ';donuste;kovana_donus;tam_dolum;yuklemede;tasiyici_kalkisi;yeni_yukle_kalkis;son_teslim_sn' +
+        ';ariza_deneyi;bekleyen_devir;bekleyen_en_eski_devir_sn;ayrilan_tasiyici;en_uzun_devir_sn;gecici_kesif;role_donus' +
+        ';A_atlama;B_atlama;C_atlama' : '') +
+      (s.discovery ? ';yeni_ihtiyac;tekrar_gozlem;ariza_atlandi;ortalama_rapor_bekleme_sn;en_uzun_rapor_bekleme_sn' : '');
     const lines = samples.slice();
     if (lines.at(-1)[3] !== decimal(s.time)) lines.push(sampleRow());
     const csv = [header,...lines.map(row => row.join(';'))].join('\r\n');
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob(['\ufeff',csv], {type:'text/csv;charset=utf-8'}));
-    link.download = 'HiveFlow-' + s.scenario + '-' + count + '-' + s.mode + '.csv';
+    link.download = 'HiveFlow-' + s.scenario + '-' + count + '-' + s.mode +
+      (s.operation && s.drill !== 'none' ? '-' + s.drill : '') + '.csv';
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href),2000);
   });

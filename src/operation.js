@@ -51,6 +51,10 @@
   }
 
   function prepare(s) {
+    // Count physical deliveries including recoveries, never just assignments.
+    for (const z of s.zones) {
+      z.service = { first:null, last:null, by300:0, longestGap:null };
+    }
     for (const d of s.drones) {
       d.home = point(d);
       d.charges = d.sorties = 0;
@@ -106,6 +110,13 @@
   }
 
   function delivered(s,d,task) {
+    const service = s.zones[task.zoneIndex].service;
+    service.first ??= s.time;
+    if (s.time <= 300) service.by300++;
+    if (service.last !== null) {
+      service.longestGap = Math.max(service.longestGap ?? 0,s.time-service.last);
+    }
+    service.last = s.time;
     s.operation.lastDelivery = s.time;
     log(s,'delivered',d,{taskId:task.id,wave:task.wave});
   }

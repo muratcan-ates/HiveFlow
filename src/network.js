@@ -38,7 +38,26 @@
     return true;
   }
 
-  function refresh(s) {
+  // Keep one feasible responder free from dispatch until the replies arrive.
+  // Idle carriers have no queued travel, so their projected bid is simply the
+  // distance to the pod. A hold never gives ownership or bypasses the auction.
+  function reserve(s, task, paths) {
+    if (!s.operation) return;
+    const holds = s.net.reservations;
+    let best = null, cost = Infinity;
+    for (const id of paths.keys()) {
+      const d = s.drones[id-1];
+      if (holds.has(id) || !canLaunch(d,task)) continue;
+      const bid = distance(d,task.pickup);
+      if (bid < cost || (bid === cost && id < best)) {
+        best = id;
+        cost = bid;
+      }
+    }
+    if (best !== null) holds.set(best,task.id);
+  }
+
+  function refreshLinks(s) {
     const net = s.net;
     const snapshot = radio.connect(s.drones, net.stations, RANGE, net.blackout);
     Object.assign(net, snapshot);
@@ -46,16 +65,30 @@
       const route = snapshot.routes.get(d.id);
       d.hops = route ? route.length - 1 : null;
     }
-    for (const request of net.requests.values()) {
-      if (!request.round) continue;
-      const paths = request.round.paths;
-      for (const [id,path] of paths) {
-        if (net.blackout || !eligible(s,s.drones[id-1]) || !intact(s,path)) {
-          paths.delete(id);
-          net.invalidated++;
-        }
+    net.reservations.clear();
+  }
+
+  function checkPaths(s, request) {
+    if (!request.round) return;
+    const net = s.net, paths = request.round.paths;
+    // A bidder may also have become an earlier request's fallback. Release
+    // an empty round now so its task gets first choice of new responders.
+    for (const [id,path] of paths) {
+      if (net.blackout || net.reservations.has(id) || !eligible(s,s.drones[id-1]) || !intact(s,path)) {
+        paths.delete(id);
+        net.invalidated++;
       }
-      if (!paths.size) request.round = null;
+    }
+    if (!paths.size) request.round = null;
+  }
+
+  // A manual mute or failure can occur between ticks. Update the holds
+  // immediately without opening an auction or settling one ahead of time.
+  function refresh(s) {
+    refreshLinks(s);
+    for (const [id,request] of s.net.requests) {
+      checkPaths(s,request);
+      if (request.round) reserve(s,s.tasks[id-1],request.round.paths);
     }
   }
 
@@ -65,7 +98,7 @@
     const stations = [s.hive,...s.zones].map(({x,y},i) => ({ id:i ? -i : 0, x, y }));
     s.net = {
       power, autoOutage, stations, range:RANGE, blackout:false, reserve:RESERVE,
-      requests:new Map(), excluded:0, invalidated:0, idleSince:null,
+      requests:new Map(), reservations:new Map(), excluded:0, invalidated:0, idleSince:null,
       get pending() { return this.requests.size; },
     };
     s.endReason = null;
@@ -135,7 +168,7 @@
       if (s.charging || s.discovery) {
         maxHops = 0;
         for (const [id,path] of paths) {
-          if (!eligible(s,s.drones[id-1])) paths.delete(id);
+          if (!eligible(s,s.drones[id-1]) || net.reservations.has(id)) paths.delete(id);
           else maxHops = Math.max(maxHops, path.length - 1);
         }
         if (!paths.size) return;
@@ -152,7 +185,7 @@
       // remaining queue in ledger order so no unit pledges its energy twice.
       const agent = estimate(s,d);
       const remaining = remainingAfter(d, agent, task) - (s.operation ? travelCost(task.slot,d.home) : 0);
-      if (remaining >= RESERVE && (!s.operation || eligible(s,d))) {
+      if (remaining >= RESERVE) {
         candidates.push({ ...agent, remaining, hops:path.length-1 });
       } else {
         excluded++;
@@ -176,13 +209,17 @@
   }
 
   function afterStep(s, estimate, award) {
-    refresh(s);
+    refreshLinks(s);
     const net = s.net;
     if (s.finished || !net.pending) return;
     for (const [id,request] of net.requests) {
       const task = s.tasks[id-1];
       if (task.status !== 'open' || task.owner !== null) throw new Error('Invalid pending task');
+      checkPaths(s,request);
       attempt(s, task, request, estimate, award);
+      // Only earlier requests may exclude a bidder from this round.
+      // Rebuild in ledger order, never retaining a closed request's hold.
+      if (request.round) reserve(s,task,request.round.paths);
     }
     // Discovery may still have an unreported need or another wave to launch.
     if (s.discovery) return;

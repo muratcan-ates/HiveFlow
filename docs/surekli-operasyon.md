@@ -2,6 +2,8 @@
 
 **Bir taşıyıcı ne zaman ikinci kez yola çıkabilir?** İlk görevinin teslim kaydı kapandıktan sonra grubuyla birlikte kovana döner. Kendi yerine iner, şarj sırasına girer ve pili tamamen dolunca yeni bir görev alabilir. Kovan, raporlanan talebi karşılamak için hazır taşıyıcılarla bu döngüyü tekrarlar.
 
+[0.8’deki arıza deneyleri ve dengeli dağıtım](dayaniklilik.md) bu temel model üzerinde çalışır.
+
 ## Bir robotu iki uçuş boyunca izle
 
 **Sürekli operasyon** senaryosunda 36 robot, 100 kapsül, 12 şarj noktası, karışık pil, dans sinyali ve yoğunluğa göre yaklaşma seç. Otomatik arıza, kesinti ve ek gıda ihtiyacını açık bırak. Haritadan veya robot listesinden **HF-004**’ü seç. **Görevler** ekranında robotun durumunu ve kapsül kayıtlarını karşılaştır.
@@ -30,7 +32,7 @@ Aynı koşuda **HF-028** 20. saniyede arızalanır. HF-036, A·5 kapsülünü 20
 
 1. Başlangıç pili %85’in altında olan taşıyıcılar kalkıştan önce sıraya girer. Diğerleri hazır bekler. Şarj noktaları ilk geleni alır. Aynı adımda varanlar robot numarasına göre sıralanır.
 2. İlk yükleme en erken 14. saniyede başlar. Her grupta başlangıçtaki taşıyıcı sayısının yukarı yuvarlanmış yarısına kadar taşıyıcı yer alır. Radyo bağlantısı bulunan hazır araçlardan önce daha az kalkış yapmış olanlar, eşitlikte daha yüksek pili olanlar, sonra küçük robot numarası seçilir.
-3. Bölge dağılımı **Dans sinyali** veya **Sırayla** kuralıyla belirlenir. Robotlar teslim noktaları için teklif verir. İki saniyelik yüklemeden sonra her robot bir kapsülle kalkar. Grup aynı teslim noktasını iki kez kullanamaz. Sonraki gruplar boşalan noktaları yeniden kullanabilir.
+3. Bölge dağılımı **Dans sinyali**, **Dengeli dans** veya **Sırayla** kuralıyla belirlenir. Robotlar teslim noktaları için teklif verir. İki saniyelik yüklemeden sonra her robot bir kapsülle kalkar. Grup aynı teslim noktasını iki kez kullanamaz. Sonraki gruplar boşalan noktaları yeniden kullanabilir.
 4. Son teslimini bitiren grup birlikte döner. Dönüş, gerçek iniş konumundan her robotun ayrı kovan noktasına doğru 22 saniyeye planlanır. Her adımda iki araç arasındaki en yakın geçiş denetlenir. Dönüşlerde de mesafe pil tüketir. Her 24 birim uçuş bir yüzde puan, her tam bırakma bir yüzde puan harcar. %8 rezervin altına düşürecek hareket durdurulur ve robot arızalı sayılır.
 5. Her nokta saniyede 6 yüzde puan doldurur. Dolum %100’e ulaşınca nokta boşalır. Diğer robotlar dolumdayken hazır bir grup yola çıkabilir. **Yeni yük** daha önce uçmuş bir taşıyıcının yeni bir kapsülle kalkışını sayar. Kurtarma uçuşunda kapsül sahadan alınır.
 
@@ -70,6 +72,6 @@ node --test
 node scripts/build.js
 ```
 
-[Deney betiği](../scripts/operation-sweep.js) şarj sırasını olay kayıtlarından yeniden kurar. Her görev için tek teslimat, son sahip, kalan pil, bitiş konumu ve sayacın kayıtlarla uyumu kontrol edilir. [Birim testleri](../tests/operation.test.js) ardışık iki adım arasında en yakın geçişi ve pil tüketimini ayrıca hesaplar. **Verileri indir** tüm olayları 73 sütunlu CSV dosyasına yazar. Hızlandırma görüntülenen kareleri azaltabilir. Fizik adımı her zaman saniyenin 1/30’udur.
+[Deney betiği](../scripts/operation-sweep.js) şarj sırasını olay kayıtlarından yeniden kurar. Her görev için tek teslimat, son sahip, kalan pil, bitiş konumu ve sayacın kayıtlarla uyumu kontrol edilir. [Birim testleri](../tests/operation.test.js) ardışık iki adım arasında en yakın geçişi ve pil tüketimini ayrıca hesaplar. **Verileri indir** tüm olayları 88 sütunlu CSV dosyasına yazar. Hızlandırma görüntülenen kareleri azaltabilir. Fizik adımı her zaman saniyenin 1/30’udur.
 
 Bu modelde uçuş grupları aynı hava sahasını sırayla kullanır. Kurtarma uçuşları ayrı yapılır. Dolum noktaları aynı hızda çalışır, yükleme için sınırsız paralel kapasite ve yeterli stok varsayılır. Yerdeki robotlar uçuş düzleminin dışındadır. Pil modeli rüzgâr, yük kütlesi, bekleme tüketimi veya sıcaklığı içermez. Deneyler temsili haritadaki sabit koşullara aittir. Gerçek donanım kapasitesi ve saha güvenliği için ölçüm yapılmamıştır.
