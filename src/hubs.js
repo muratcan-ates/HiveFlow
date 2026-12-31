@@ -5,7 +5,10 @@
     ? require('./network.js') : globalThis.HiveNetwork;
   const { quote } = typeof module !== 'undefined' && module.exports
     ? require('./traffic.js') : globalThis.HiveTraffic;
+  const geo = typeof module !== 'undefined' && module.exports
+    ? require('./airspace.js') : globalThis.HiveAirspace;
   const centers = [{ x:125, y:300 }, { x:450, y:145 }, { x:450, y:455 }];
+  const PAD_PITCH = 14;
   const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
   const duration = length => Math.max(1,Math.ceil(length/32*30)/30);
   const key = p => p.x+','+p.y;
@@ -13,7 +16,29 @@
   // route and wind forecast before offering or swapping a landing pad.
   const reachable = (s,d,p) => d.battery-(s.airspace ? quote(s,d,p).cost : travelCost(d,p)) >= s.net.reserve;
 
-  function create(ports,lattice) {
+  // Disjoint ground areas. Keep a 14-unit aisle between neighboring
+  // facilities and leave the three scout entry points unoccupied. Each
+  // facility can receive the whole fleet if other sites close.
+  function pads(center,lattice,count,scouts) {
+    if (count<=100) return lattice(center,100,19,1);
+    const half = PAD_PITCH/2, splitX = 229, splitY = centers[0].y;
+    // Generate spare shells so clipping the map and the neighboring grounds
+    // never forces two sites to share a pad. Retain the original radial order.
+    const available=lattice(center,3*count,PAD_PITCH,1).filter(p=>{
+      if (center===centers[0]) {
+        if (p.x>splitX-half) return false;
+      } else {
+        if (p.x<splitX+half || p.x>geo.restriction.x-geo.margin) return false;
+        if (center===centers[1] ? p.y>splitY-half : p.y<splitY+half) return false;
+      }
+      if (scouts.some(start=>distance(p,start)<PAD_PITCH)) return false;
+      return geo.clear(p,p,geo.restricted);
+    });
+    if (available.length<count) throw new RangeError('Not enough clear pads for this fleet');
+    return available.slice(0,count);
+  }
+
+  function create(ports,lattice,count=100,scouts=[]) {
     if (!Number.isInteger(ports) || ports < 3 || ports > 24) {
       throw new RangeError('Three hives need 3 to 24 charging ports');
     }
@@ -21,7 +46,7 @@
       ...center, id:i+1, online:true,
       ports:Math.floor(ports/3)+(i < ports%3 ? 1 : 0),
       docks:[], queue:[], departures:0, delivered:0, cycles:0,
-      pads:lattice(center,100,19,1),
+      pads:pads(center,lattice,count,scouts),
     }));
   }
 
@@ -168,7 +193,7 @@
     return near && estimate(s,near) < estimate(s,first) ? near : first;
   }
 
-  const api = { create, duration, plan };
+  const api = { create, duration, plan, PAD_PITCH };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else globalThis.HiveHubs = api;
 })();

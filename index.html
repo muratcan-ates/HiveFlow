@@ -10,6 +10,7 @@
   <script defer src="src/airspace.js"></script>
   <script defer src="src/radio-energy.js"></script>
   <script defer src="src/adaptive.js"></script>
+  <script defer src="src/groups.js"></script>
   <script defer src="src/channel.js"></script>
   <script defer src="src/peers.js"></script>
   <script defer src="src/traffic.js"></script>
@@ -58,7 +59,7 @@
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v1.5.0</span>
+      <span class="version">v1.6.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -76,6 +77,7 @@
           <label for="drill"><svg aria-hidden="true"><use href="#i-transfer"/></svg>Arıza deneyi</label>
           <div class="select"><select id="drill" aria-describedby="drillHint" autocomplete="off">
             <option value="none">Standart plan</option>
+            <option value="leadership">Lider devri</option>
             <option value="economy">Akıllı aktarım</option>
             <option value="regroup">Bağlantı kurtarma</option>
             <option value="neighbors">Komşu koordinasyonu</option>
@@ -101,6 +103,7 @@
           </div>
           <div id="layerPanel" hidden>
             <label id="tiltChoice" hidden><input type="checkbox" checked id="tilt">Eğik görünüm</label>
+            <label id="groupChoice" hidden><input type="checkbox" checked id="groupLayer">Alt sürüler ve liderler</label>
             <label id="peerChoice" hidden><input type="checkbox" checked id="peerLayer">Komşu bağlantıları</label>
             <label id="radioChoice" hidden><input type="checkbox" checked id="radioLayer">İletişim ağı</label>
             <label><input type="checkbox" checked id="density"><span id="densityLabel">Komşu yoğunluğu</span></label>
@@ -119,6 +122,13 @@
           </div>
           <div id="tooltip" hidden><strong id="tipName"></strong><div id="tipDetails"></div><div id="tipStops"></div></div>
         </div>
+        <section id="groupBar" aria-label="Alt sürüler" hidden>
+          <div>
+            <strong id="groupState"></strong>
+            <span id="groupDetail"></span>
+          </div>
+          <button id="failLeader" aria-describedby="groupDetail" title="Lideri devre dışı bırak" disabled><svg aria-hidden="true"><use href="#i-power"/></svg><span>Lideri devre dışı bırak</span></button>
+        </section>
         <div id="altimeter" role="group" aria-label="Seyir irtifasına göre uçuştaki robot sayısı" hidden>
           <span class="levelTitle" title="Yükselen ve alçalan robotlar, planlanan seyir irtifasında sayılır">Seyir irtifası</span>
           <div id="levelCounts">
@@ -285,12 +295,15 @@
           <p id="faultHint">Haritadan veya listeden bir robot seç.</p>
         </div>
         <div class="field" id="size">Robot sayısı</div>
-        <div class="counts" role="group" aria-labelledby="size">
+        <div class="counts" role="group" aria-labelledby="size" aria-describedby="fleetHint">
           <button data-count="12" aria-pressed="false">12</button>
           <button data-count="36" aria-pressed="true">36</button>
           <button data-count="64" aria-pressed="false">64</button>
           <button data-count="100" aria-pressed="false">100</button>
+          <button data-count="250" aria-pressed="false" disabled>250</button>
+          <button data-count="500" aria-pressed="false" disabled>500</button>
         </div>
+        <p id="fleetHint"></p>
         <div id="discoveryControls" hidden>
           <div id="hiveChoice" class="policyRow" hidden>
             <label for="hiveMode">Kovan düzeni</label>
@@ -374,6 +387,9 @@
             <label id="radioPowerOption" title="Plan paketlerini göndermek ve almak robotun pilini tüketir">
               <input type="checkbox" id="radioPower">Radyo pil maliyeti
             </label>
+            <label id="subswarmOption" title="Aynı hedefe giden robotlar kendi liderlerini seçer" hidden>
+              <input type="checkbox" id="subswarm">Alt sürüler
+            </label>
           </div>
           <div id="operationControls" hidden>
             <div>
@@ -440,6 +456,19 @@
         <p id="networkSummary"></p>
         <p id="chargeSummary" hidden></p>
         <div id="operationReport" hidden>
+          <section id="groupReport" aria-labelledby="groupTitle" hidden>
+            <h3 id="groupTitle">Alt sürüler ve liderler</h3>
+            <p id="groupSummary"></p>
+            <dl>
+              <div><dt>Lider değişimi</dt><dd id="leaderChanges"></dd></div>
+              <div><dt>Arızada devir</dt><dd id="leaderFailovers"></dd></div>
+              <div><dt>Liderle plan</dt><dd id="leaderPlans"></dd></div>
+            </dl>
+            <p id="groupFailover" hidden></p>
+            <p id="groupLast"></p>
+            <p id="groupRelay"></p>
+            <p id="groupSelection" hidden></p>
+          </section>
           <section id="adaptiveReport" aria-labelledby="adaptiveTitle" hidden>
             <h3 id="adaptiveTitle">Akıllı aktarım</h3>
             <div id="skipTrack" aria-hidden="true"><i></i></div>
@@ -586,6 +615,9 @@
         <div class="select"><select id="eventGroup">
           <option value="mission">Keşif ve görev</option>
           <option value="rescue">Devir ve roller</option>
+          <option id="groupFilter" value="groups" hidden>Alt sürüler</option>
+          <option id="leaderFilter" value="groupLeader" hidden>Lider değişimleri</option>
+          <option id="failoverFilter" value="groupFailover" hidden>Arızada lider devri</option>
           <option id="peerFilter" value="peers" hidden>Komşu koordinasyonu</option>
           <option id="peerSafetyFilter" value="peerSafety" hidden>Kanal ve merkez</option>
           <option id="delegateFilter" value="peerSwitch" hidden>Aracı değişimleri</option>
@@ -632,6 +664,13 @@
     <article>
       <h2 id="guideTitle">Kovan modeli nasıl çalışıyor?</h2>
       <p>HiveWing taşıyıcıları HivePod kapsüllerini yardım bölgelerine götürür. Bir kapsül ancak iniş süresi dolduğunda teslim edilmiş sayılır. Harita ve talepler kurgusaldır.</p>
+      <h3>Lider devri</h3>
+      <p><b>Arıza deneyi → Lider devri → Başlat</b> ile 36 robotu izle. Kovanlar 20–60. saniyelerde ayrı çalışır. 24. saniyede bir lider devre dışı kalır. <b>Görevler → Arızada lider devri</b> filtresinden yeni lideri bulabilirsin. Kapsülün kurtarılması ayrı bir görevdir.</p>
+      <p><b>Plan kanalı → Uyarlı → Alt sürüler</b> seçiliyken aynı hedefe giden yakın taşıyıcılar gruplar kurar. Yoğunluk arttıkça grup kapasitesi 3’ten 8’e kadar çıkar. Lider seçiminde önce erişilebilen üye sayısı, eşitlikte kalan pil dikkate alınır. Turkuaz baklavalar liderleri gösterir.</p>
+      <p>23. saniyede duraklatıp <b>HF-007</b> robotunu seç. Turkuaz kesikli çizgiler grubunu gösterir. Devam ettiğinde liderin nasıl değiştiğini izle. <b>Lideri devre dışı bırak</b> ile de çubukta belirtilen lideri sınayabilirsin. Geriye tek robot kalırsa grup dağılır.</p>
+      <p>Üyeler, geçerli bir mesaj aldıklarında liderin seyir irtifasına öncelik verir. Merkez uçuşları çakışmalara karşı kontrol eder. <b>Liderle plan</b> bu öneriyle gerçekleşen planları, <b>Arızada devir</b> bir lider arızalandığında hemen yerine bir başkasının seçildiği durumları sayar.</p>
+      <h3>Büyük filolar</h3>
+      <p>250 veya 500 robot için sürekli operasyonda üç kovanı ve bir hava sahasını aç. İrtifayı <b>Üç katman</b> veya <b>Akıllı seçim</b> yap. Tüm filo aynı anda kalkmaz. Dalga başına taşıyıcı sınırı robot sayısının altında görünür.</p>
       <h3>Akıllı aktarım</h3>
       <p><b>Arıza deneyi → Akıllı aktarım → Başlat</b> ile 36 robotun plan paylaşımını izle. Mavi halka son seçilen aracı robotu kısa süre gösterir. Haritadan bir robot seçtiğinde radyo tüketimi o robota ait olur. <b>Görevler → Akıllı aktarım</b> bölümünden son kararı, <b>Aracı değişimleri</b> filtresinden önceki seçimleri inceleyebilirsin.</p>
       <p><b>Plan kanalı → Uyarlı</b> ile yeni planlar, yeni komşular ve kalkış sırası bekleyen robotlar öncelik alır. Değişmeyen bir plan normalde dörtten az komşu varsa 1 saniye, daha kalabalık bir grupta 1,5 saniye sonra yeniden gönderilir. <b>Atlanan</b> oranı olası doğrudan gönderimler içinde bilinçli olarak atlananların payıdır. Kayıp paketler ve pil nedeniyle engellenenler bu sayıya girmez.</p>

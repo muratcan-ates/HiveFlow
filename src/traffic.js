@@ -200,7 +200,8 @@
       const plan=reserve(rules,request,inbox,now);
       return typeof plan==='string' ? plan : {plan,chosen:request.chosen};
     };
-    const proposal=peers.propose(item.d,inbox,select,p=>score(rules,p));
+    const leader=s.groups?.teamOf(item.d.id)?.leader;
+    const proposal=peers.propose(item.d,inbox,select,p=>score(rules,p),leader);
     if (typeof proposal==='string') return proposal;
     const {plan,peer,chosen}=proposal;
     if (s.peers.channel) peer.packets=inbox.map(m=>m.packet);
@@ -346,6 +347,11 @@
         if (d.itinerary) forget(d);
         group.push(d);
       } else if (d.state==='flight' && d.pendingDeparture && !d.itinerary) group.push(d);
+    }
+    if (s.groups) {
+      // The first ground slots let leaders publish in time for followers.
+      const lead=d=>Number(s.groups.teamOf(d.id)?.leader===d.id);
+      group.sort((a,b)=>lead(b)-lead(a) || a.id-b.id);
     }
     for (let i=1;i<group.length;i++) {
       const wait=3*Math.round(15*i/(group.length-1));

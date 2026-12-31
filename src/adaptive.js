@@ -4,7 +4,7 @@
 (function () {
   'use strict';
 
-  function attach(s,c,distance,delay) {
+  function attach(s,c,distance,delay,cohort=()=>s.drones) {
     const stats=c.adaptive={opportunities:0,skipped:0,elections:0,switches:0,forwardedGroups:0,last:null};
     const history=new Map(), loads=new Map();
     const contact=s.drones.map(()=>({tick:-1,ids:[]}));
@@ -16,7 +16,7 @@
       if (row.tick!==now) {
         const d=s.drones[id-1];
         row.ids=[];
-        for (const other of s.drones) if (distance(s,d,other)<=s.peers.range) row.ids.push(other.id);
+        for (const other of cohort(now)) if (distance(s,d,other)<=s.peers.range) row.ids.push(other.id);
         row.tick=now;
       }
       return row.ids;
@@ -80,6 +80,7 @@
       // with the largest overlap. A direct copy is never counted as extra
       // reach. Redundancy is reserved for decisions that can use both paths.
       const pressure=degree/(degree+6);
+      const leader=s.groups?.teamOf(d.id)?.leader;
       let winner=null, best=0;
       for (const id of ids) {
         const relay=s.drones[id-1];
@@ -101,7 +102,7 @@
         if (!targets.length) continue;
         const free=c.energy ? c.energy.available(relay) : Infinity;
         if (c.energy && free<c.energy.relayBudget(targets.length,s.peers.range)) continue;
-        const benefit=reach+2*waiting+backup*c.loss/100;
+        const benefit=(reach+2*waiting+backup*c.loss/100)*(leader===id ? 1.5 : 1);
         const score=benefit*Math.min(1,free/10)/(1+pressure*load(id,now).sum);
         if (score>best || (score===best && id===h.via)) {
           best=score;
@@ -127,6 +128,7 @@
       work.sum+=winner.targets.length;
       work.jobs.push({until:now+30,count:winner.targets.length});
       const {degree,reach}=winner;
+      if (s.groups?.teamOf(d.id)?.leader===to) s.groups.relays++;
       stats.elections++;
       stats.last={from:d.id,via:to,degree,reach,time:s.time};
       if (h.via && h.via!==to) {

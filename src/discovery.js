@@ -18,6 +18,7 @@
   const REVISIT_WAVES = 4;
   const ENTRY = 245;
   const LIMIT = 920;
+  const scoutStart = zone => ({x:ENTRY,y:zone.y});
 
   function event(s, type, fields) {
     s.events.push({ type, time:s.time, robotId:null, taskId:null, target:null,
@@ -267,7 +268,7 @@
       // when the known backlog drains, but never spin on an offline report.
       if (record.lastSweep !== undefined && (info.wave === record.lastSweep ||
           (info.wave < record.lastSweep + REVISIT_WAVES && s.zones.some(z => z.waiting)))) continue;
-      const entry = { x:ENTRY, y:zone.y };
+      const entry = scoutStart(zone);
       const candidates = s.drones.filter(d => {
         if (!standby(d) || d.hops == null || s.net.reservations.has(d.id)) return false;
         if (s.mesh?.split && d.hubId !== record.index+1) return false;
@@ -336,7 +337,9 @@
     const base = hub ? hub.target-planned : Math.max(3, Math.floor(2*carriers/3));
     let total = base;
     let idleSince = null;
-    const info = s.discovery = { radius:80, scoutCount:3, wave:0, waveSize:Math.ceil(carriers/2),
+    // The assignment auction and each sector's reusable landing area have
+    // finite capacity even when hundreds of grounded robots are available.
+    const info = s.discovery = { radius:80, scoutCount:3, wave:0, waveSize:Math.min(96,Math.ceil(carriers/2)),
       observed:0, repeated:0,
       pending:0, reported:0, autoSurge, policy, cursor:0, temporaryScans:0, resumed:0 };
     for (const d of s.drones) {
@@ -347,7 +350,7 @@
     // until the scout has been in range and a message has reached a station.
     const records = s.zones.map((z,index) => {
       const d = s.drones[index];
-      Object.assign(d,{x:ENTRY,y:z.y});
+      Object.assign(d,scoutStart(z));
       startScout(d,z,[65,55,35][index]);
       Object.assign(z,{ delivered:0, demand:0, detected:0, waiting:0, assigned:0, priority:0,
         signal:0, credit:0, skips:0, discoveredAt:null, announcedAt:null, distance:null, bearing:null });
@@ -491,7 +494,7 @@
     return { sync, update };
   }
 
-  const api = { attach };
+  const api = { attach, scoutStart };
   if (node) module.exports = api;
   else globalThis.HiveDiscovery = api;
 })();

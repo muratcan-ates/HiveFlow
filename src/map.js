@@ -724,6 +724,41 @@ function flightMap(canvas, controls) {
     ctx.restore();
   }
 
+  // Mark all leaders, but draw membership links only for the selected team.
+  // Staged members have a pause symbol at their pad, not an aircraft.
+  const teamColor = '#5af4dc';
+  function drawTeamLinks(s,team) {
+    const leader = project(s.drones[team.leader-1]);
+    ctx.save();
+    ctx.setLineDash([8,5]);
+    for (const id of team.members) {
+      if (id === team.leader) continue;
+      const points = [leader,project(s.drones[id-1])];
+      line(points,dark,mobile ? 8 : 6);
+      line(points,teamColor,mobile ? 5 : 3);
+    }
+    ctx.restore();
+  }
+
+  function drawLeaders(s,selectedTeam) {
+    for (const team of s.groups.teams) {
+      const d = s.drones[team.leader-1];
+      const p = project(d);
+      const size = (mobile ? 14 : 10) + (team === selectedTeam ? 4 : 0);
+      ctx.save();
+      ctx.translate(p.x,p.y < 30 ? p.y+22 : p.y-22);
+      ctx.rotate(Math.PI/4);
+      ctx.strokeStyle = dark;
+      ctx.lineWidth = 5;
+      ctx.strokeRect(-size/2,-size/2,size,size);
+      ctx.fillStyle = teamColor;
+      ctx.fillRect(-size/2,-size/2,size,size);
+      ctx.fillStyle = dark;
+      ctx.fillRect(-size/5,-size/5,size*.4,size*.4);
+      ctx.restore();
+    }
+  }
+
   // Only the shortest-hop tree is shown. Highlight one complete route
   // through the relays, not every possible pair within radio range.
   function drawNetwork(s, selectedId, dockVisible) {
@@ -736,10 +771,10 @@ function flightMap(canvas, controls) {
     };
     const route = net.routes.get(focused || selectedId);
     ctx.save();
-    const quiet = s.drones.length > 50 || route;
+    const color = s.drones.length > 100 ? '#69bcff19' : s.drones.length > 50 || route ? '#69bcff35' : '#69bcff62';
     for (const link of net.links) {
       if (!visible(link.from) || !visible(link.to)) continue;
-      line([node(link.from),node(link.to)], quiet ? '#69bcff35' : '#69bcff62', 1.25);
+      line([node(link.from),node(link.to)], color, 1.25);
     }
     if (route && route.every(visible)) {
       const points = route.map(node);
@@ -875,10 +910,16 @@ function flightMap(canvas, controls) {
     ctx.restore();
   }
 
-  function drawUnit(s, d) {
+  function drawUnit(s, d, selectedId) {
     if (d.staged) return;
     if (s.operation) {
       const { x, y, state } = d;
+      // Give queued and idle carriers less visual weight on crowded pads.
+      if (s.drones.length > 100 && d.id !== selectedId && d.id !== focused &&
+          (state === 'waiting' || (state === 'done' && !d.target))) {
+        disk(x,y,3.2,state === 'waiting' ? '#ffa265b3' : '#98c9ff91',dark,1.3);
+        return;
+      }
       if (state === 'charging') {
         disk(x,y,8,dark,'#536780',2.5);
         ctx.beginPath();
@@ -1016,6 +1057,9 @@ function flightMap(canvas, controls) {
     if (s.operation && radio) drawNetwork(s,selectedId,false);
     if (s.airspace) drawAirspace(s,selectedId);
     if (peers && s.peers.enabled !== false) drawPeers(s,selectedId);
+    const groups = s.groups && controls.groups?.checked;
+    const team = groups && s.groups.teamOf(focused || selectedId);
+    if (team) drawTeamLinks(s,team);
     drawHive(s);
     for (const z of s.zones) {
       if (!s.discovery || z.detected) drawZone(z,s.discovery,s.operation);
@@ -1031,7 +1075,7 @@ function flightMap(canvas, controls) {
       // Higher symbols and the selected aircraft stay legible over busy pads.
       const chosen = focused || selectedId;
       const depth = d => d.id===chosen ? Infinity : d.z || (d.state==='watch' ? 1 : 0);
-      for (const d of s.drones.slice().sort((a,b)=>depth(a)-depth(b))) drawUnit(s,d);
+      for (const d of s.drones.slice().sort((a,b)=>depth(a)-depth(b))) drawUnit(s,d,selectedId);
     } else {
       for (const d of s.drones) if (!s.operation || d.state !== 'watch') drawUnit(s,d);
       if (s.operation) for (const d of s.drones) if (d.state === 'watch') drawUnit(s,d);
@@ -1039,6 +1083,7 @@ function flightMap(canvas, controls) {
     if (s.tasks) relayMarkers(s, selectedId);
     if (dockVisible) drawDock(s, ready);
     if (radio) drawRadioStatus(s, selectedId);
+    if (groups) drawLeaders(s,team);
     const stop = s.disruption;
     if (stop && s.time >= stop.start && s.time < stop.end) {
       const d = s.drones.find(d => d.id === stop.id);

@@ -5,7 +5,8 @@
   const node = typeof module !== 'undefined' && module.exports;
   const channel = node ? require('./channel.js') : null;
   const mesh = node ? require('./mesh.js') : null;
-  const inTraffic = d => ['scouting','flight','drop','returning'].includes(d.state);
+  const inTraffic = d => d.state==='scouting' || d.state==='flight' ||
+    d.state==='drop' || d.state==='returning';
   const counters = ['messages','coordinated','solo','fallbacks','aligned','switches','localChecks','remoteChecks'];
 
   // A neighbor can be heard without a path back to a hive. A network split
@@ -18,7 +19,9 @@
       const {domain} = mesh || globalThis.HiveMesh;
       if (domain(a)!==domain(b)) return Infinity;
     }
-    return Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+    const dx=a.x-b.x, dy=a.y-b.y;
+    if (Math.abs(dx)>s.peers.range || Math.abs(dy)>s.peers.range) return Infinity;
+    return Math.hypot(dx,dy,a.z-b.z);
   }
 
   function links(s) {
@@ -78,16 +81,19 @@
   // Evaluate the best solo proposal against the same local reservations
   // as the formation proposal. Permit at most one second of extra time
   // including the time to recharge. The receiver need not follow a vote.
-  function propose(d,inbox,select,score) {
+  function propose(d,inbox,select,score,leader) {
     const initial=select(null);
     if (typeof initial==='string') return initial;
-    const preferred=preference(d,inbox);
+    const goal=destination(d);
+    const advice=leader && goal && inbox.find(m=>m.id===leader && m.destination===goal);
+    const preferred=advice ? advice.level : preference(d,inbox);
     let result=initial;
     if (preferred!=null && initial.plan.level!==preferred) {
       const group=select(preferred);
       if (typeof group!=='string' && score(group.plan)<=score(initial.plan)+1) result=group;
     }
     return {...result,peer:{
+      ...(advice ? {guide:leader} : {}),
       ids:inbox.map(m=>m.id),mode:inbox.length ? 'local' : 'solo',preferred,
       initial:initial.plan.level,aligned:result.plan.level===preferred,switched:result!==initial,
     }};
@@ -106,6 +112,7 @@
       if (s.finished || typeof enabled!=='boolean' || enabled===peers.enabled) return false;
       peers.enabled=enabled;
       if (!enabled) peers.channel?.reset();
+      s.groups?.refresh(true);
       s.events.push({time:s.time,type:enabled?'peerResumed':'peerPaused',
         robotId:null,taskId:null,target:null,from:null,bids:0});
       return true;
@@ -130,6 +137,7 @@
       if (peer.switched) round.switches++;
       const fields={robotId:d.id,taskId:d.taskId,target:d.target,level};
       s.peers.channel?.record(peer,fields,log);
+      s.groups?.record(d,plan,log);
       if (peer.mode==='fallback') log(s,'peerFallback',{...fields,from:peer.blocker});
       if (peer.switched) log(s,'peerChoice',{...fields,oldLevel:peer.initial,amount:peer.ids.length});
     }

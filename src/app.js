@@ -37,7 +37,7 @@
     off: 'Komşuya tepki kapalı. Son mesafe kontrolü çalışmaya devam eder.',
   };
   const layers = { radio: $('radioLayer'), density: $('density'), routes: $('routes'), trails: $('trails'),
-    separation: $('separation'), tilt: $('tilt'), peers: $('peerLayer') };
+    separation: $('separation'), tilt: $('tilt'), peers: $('peerLayer'), groups: $('groupLayer') };
   const map = flightMap($('map'), layers);
   const theatre = document.querySelector('.theatre');
   let s, speed = 1, playing = false, previous = 0, frame = 0;
@@ -99,6 +99,7 @@
           options.loss = Number($('loss').value);
           options.seed = Number($('seed').value);
           options.radioPower = $('radioPower').checked;
+          if (options.channel === 'adaptive') options.subswarm = $('subswarm').checked;
         }
       }
       options.drill = $('drill').value;
@@ -106,11 +107,15 @@
     return options;
   }
 
-  function applyPlan(plan) {
-    count = plan.count;
+  function selectCount(n) {
+    count = n;
     for (const button of $$('[data-count]')) {
       button.setAttribute('aria-pressed',String(Number(button.dataset.count) === count));
     }
+  }
+
+  function applyPlan(plan) {
+    selectCount(plan.count);
     for (const button of $$('[data-response]')) {
       button.setAttribute('aria-pressed',String(button.dataset.response === plan.mode));
     }
@@ -128,6 +133,7 @@
     $('loss').value = plan.loss ?? 20;
     $('seed').value = plan.seed ?? 42;
     $('radioPower').checked = plan.radioPower ?? (plan.channel === 'adaptive');
+    $('subswarm').checked = Boolean(plan.subswarm);
     $('autoFail').checked = plan.autoFail;
     $('autoBlackout').checked = plan.autoOutage;
     $('autoSurge').checked = plan.autoSurge;
@@ -141,7 +147,7 @@
     } else {
       // Keep the original controls when switching directly between drills.
       previousPlan ??= settings();
-      const economy = drill === 'economy';
+      const economy = drill === 'economy' || drill === 'leadership';
       const local = economy || ['neighbors','silence','regroup'].includes(drill);
       applyPlan(local || ['hub','partition','weather','altitude'].includes(drill) ? {
         count:36, mode:'density', policy:'fairDance', power:'mixed', target:100, ports:12,
@@ -150,6 +156,7 @@
         coordination:local ? 'local' : 'central',
         channel:economy ? 'adaptive' : drill === 'regroup' ? 'relay' : 'instant',
         radioPower:economy, seed:economy || drill === 'regroup' ? 4 : 42,
+        subswarm:drill === 'leadership',
         hiveMode:'smart', autoFail:drill === 'partition', autoOutage:true, autoSurge:true,
       } : { count:12, mode:'density', policy:'dance', power:'full', target:100, ports:12, hiveMode:'single',
         autoFail:drill === 'handover', autoOutage:false, autoSurge:false });
@@ -234,10 +241,23 @@
   }
   const windInfo = wind => wind.x || wind.y ? windDirection(wind) + ' ' + windSpeed(wind) + ' br/sn' : 'Rüzgâr yok';
 
+  const changeReasons = { failed:'Arıza', muted:'Radyo kapalı', split:'Kovan ayrılığı',
+    range:'Menzil değişti', route:'Rota değişti' };
+  const leaderPath = e => unit(e.from) + ' → ' + unit(e.robotId);
+
   function eventText(e, detailed = false) {
     const hub = 'K' + e.hubId;
     const route = 'K' + e.previousHubId + ' → ' + hub;
     switch (e.type) {
+      case 'groupFormed': return ['Alt sürü ' + e.groupId + ' kuruldu',
+        'Lider ' + unit(e.robotId) + ' · ' + e.amount + ' robot · Hedef ' + e.target];
+      case 'groupLeader': return ['Alt sürü ' + e.groupId + ' · ' + leaderPath(e),
+        (changeReasons[e.reason] ?? 'Lider değişti') + ' · ' + e.amount + ' robot · Hedef ' + e.target];
+      case 'groupClosed': return ['Alt sürü ' + e.groupId + ' dağıldı',
+        'Önceki lider ' + unit(e.robotId) + ' · Hedef ' + e.target +
+        (changeReasons[e.reason] ? ' · ' + changeReasons[e.reason] : '')];
+      case 'groupGuide': return [unit(e.robotId) + ' liderin irtifasını seçti',
+        'Alt sürü ' + e.groupId + ' · Lider ' + unit(e.from) + ' · Hedef ' + e.target];
       case 'peerPaused': return ['Komşu paylaşımı durdu','Mevcut uçuşlar ve kovan radyosu etkilenmedi'];
       case 'peerResumed': return ['Komşu paylaşımı açıldı','Yeni uçuşlar komşu mesajlarını kullanabilir'];
       case 'peerRound': return [e.amount + ' uçuş planlandı · ' + e.messages + ' komşu mesajı',
@@ -301,7 +321,8 @@
         unit(e.from) + ' yerine · ' + e.target + ' bölgesi'];
       case 'resumed': return [robot + ' yeniden taşıyıcı',
         e.target + ' bölgesi · ' + (e.reason === 'timeout' ? 'Tarama süresi doldu' : 'Tarama tamamlandı')];
-      case 'skippedFailure': return ['Otomatik arıza atlandı', 'O anda uçuşta taşıyıcı yoktu'];
+      case 'skippedFailure': return ['Otomatik arıza atlandı', s.drill === 'leadership' ?
+        'O anda uygun lider yoktu' : 'O anda uçuşta taşıyıcı yoktu'];
       case 'surge': return [e.target + ' bölgesinde ihtiyaç arttı',
         e.amount + ' ek kapsül · ' + (e.reason === 'manual' ? 'Elle eklendi' :
           e.reason === 'drill' ? 'Arıza deneyi' : 'Otomatik artış')];
@@ -385,7 +406,7 @@
   }
 
   const endTimeLabel = () => s.hubs ? 'Operasyon sonu' : 'Kovan hazır';
-  const mergeTime = () => s.drill === 'partition' ? 150 : ['regroup','economy'].includes(s.drill) ? 60 : 0;
+  const mergeTime = () => s.drill === 'partition' ? 150 : ['regroup','economy','leadership'].includes(s.drill) ? 60 : 0;
   const meshActive = () => s.mesh && (s.mesh.epoch > 0 || mergeTime() > 0);
   const scheduledMerge = () => s.time < mergeTime();
 
@@ -409,6 +430,23 @@
   function watchStatus() {
     const { pending, reservations } = s.net;
     if (s.stranded) return [strandedTitle(s.endReason), 'Ayrıntılar için Görevler ekranını aç.'];
+    if (s.groups && !s.mesh?.awaiting) {
+      if (s.finished) return ['Operasyon tamamlandı',s.groups.changes + ' lider değişimi · ' +
+        s.groups.failovers + ' arızada devir'];
+      const failure = watch.leaderFailure;
+      if (failure && s.time-failure.time < 10) {
+        if (failure.type === 'groupClosed') return ['Lider arızası · ' + unit(failure.robotId),
+          'Grup ' + failure.groupId + ' dağıldı. Yeni lider seçilemedi.'];
+        return ['Liderlik devredildi · ' + leaderPath(failure),
+          'Alt sürü ' + failure.groupId + ' · ' + decimal(failure.time) + ' sn' +
+          (s.mesh?.split && scheduledMerge() ? ' · Eşitleme 60. sn’de.' : '')];
+      }
+      if (s.drill === 'leadership' && s.time < 24) {
+        return ['24. sn’de lider arızası',s.mesh?.split ? 'Kovanlar ayrı · Eşitleme 60. sn’de.' :
+          'Turkuaz baklavalar liderleri gösterir.'];
+      }
+      if (watch.skipped && s.time-watch.skipped.time < 10) return eventText(watch.skipped);
+    }
     if (s.mesh?.split) {
       if (s.mesh.awaiting && !scheduledMerge()) {
         return ['Bağlantı bekleniyor','Kayıtları eşitlemek için Yeniden bağla düğmesine bas.'];
@@ -579,7 +617,8 @@
       ' temsili görünümü. Anlık veriler haritanın altında ve görev panelinde.' +
       (showPeers ? ' Sarı çizgiler doğrudan bağlantıları örnekler. Bütün komşularını görmek için bir robot seç.' : '') +
       (showPeers && usesRelay() ? ' Pembe kesikli oklar plan aktarımlarını, pembe halka aracı robotu gösterir.' : '') +
-      (showPeers && s.peers.channel?.adaptive ? ' Mavi halka son seçilen aracıyı kısa süre gösterir.' : ''));
+      (showPeers && s.peers.channel?.adaptive ? ' Mavi halka son seçilen aracıyı kısa süre gösterir.' : '') +
+      (s.groups && layers.groups.checked ? ' Turkuaz baklavalar liderleri, kesikli çizgiler seçilen alt sürüyü gösterir.' : ''));
   }
 
   function setupAltitude() {
@@ -593,6 +632,8 @@
     for (const id of ['relayKey','relayFilter','relayUse']) $(id).hidden = !usesRelay();
     const channel = s.peers?.channel;
     for (const id of ['delegateFilter','skipMetric','bridgeMetric','adaptiveReport']) $(id).hidden = !channel?.adaptive;
+    $('subswarmOption').hidden = !channel?.adaptive;
+    for (const id of ['groupBar','groupChoice','groupReport','groupFilter','leaderFilter','failoverFilter']) $(id).hidden = !s.groups;
     for (const id of ['radioMetric','powerReport']) $(id).hidden = !channel?.energy;
     $('efficiencyBar').hidden = !channel?.adaptive && !channel?.energy;
     $('radioRows').replaceChildren();
@@ -769,7 +810,44 @@
     }));
   }
 
+  function refreshGroups() {
+    const g = s.groups;
+    const team = g.teamOf(selectedId ?? g.candidate);
+    text('groupState',g.teams.length + ' alt sürü · ' + g.active + ' robot · ' + g.failovers + ' arızada devir');
+    text('groupDetail',s.finished ? 'Toplam ' + g.formed + ' alt sürü kuruldu.' :
+      !s.peers.enabled || s.net.blackout ? 'Plan paylaşımı durdu.' :
+      team ? 'Lider ' + unit(team.leader) + ' · Grup ' + team.id + ' → ' + team.target +
+        ' · ' + team.members.length + '/' + team.capacity + ' robot' :
+      selectedId ? unit(selectedId) + ' bir grupta değil.' :
+      g.teams.length ? 'Bir gruptan robot seç.' : 'Aynı hedefe giden komşular bekleniyor.');
+    $('failLeader').disabled = !team || s.finished;
+    watch.visibleLeader = team?.leader;
+  }
+
+  function groupReport(g) {
+    text('groupSummary',g.formed + ' alt sürü kuruldu. Şu anda ' + g.teams.length + ' grupta ' +
+      g.active + ' robot var. Aynı anda en fazla ' + g.peak + ' grup çalıştı.');
+    text('leaderChanges',g.changes);
+    text('leaderFailovers',g.failovers);
+    text('leaderPlans',g.guided);
+    const f = watch.failover;
+    $('groupFailover').hidden = !f;
+    if (f) text('groupFailover','Arızada lider devri · ' + decimal(f.time) + ' sn · Grup ' +
+      f.groupId + ' · ' + leaderPath(f) + ' · Hedef ' + f.target);
+    $('groupLast').hidden = Boolean(f && g.last === f);
+    text('groupLast',g.last ? 'Son lider değişimi · ' + decimal(g.last.time) + ' sn · Grup ' +
+      g.last.groupId + ' · ' + leaderPath(g.last) + ' · ' + (changeReasons[g.last.reason] ?? g.last.target) :
+      'Henüz lider değişmedi.');
+    text('groupRelay','Robotlar ' + g.relays + ' kez kendi liderini aracı seçti. ' +
+      'Lider değişimleri kapsül devirlerinden ayrı sayılır.');
+    const team = g.teamOf(selectedId);
+    $('groupSelection').hidden = !team;
+    if (team) text('groupSelection','Grup ' + team.id + ' · Hedef ' + team.target + ' · Lider ' +
+      unit(team.leader) + ' · Üyeler ' + team.members.map(unit).join(', ') + ' · Kapasite ' + team.capacity);
+  }
+
   function peerReport() {
+    if (s.groups) groupReport(s.groups);
     const p = s.peers;
     const channel = !p.enabled ? 'Paylaşım kapalı' : s.net.blackout ? 'Radyo kesintisi' : 'Paylaşım açık';
     text('peerSummary',channel + ' · ' + p.range + ' br menzil · ' + p.links.length + ' anlık bağlantı · ' +
@@ -815,6 +893,7 @@
     text('reroutes',rerouted);
     if (s.airspace.altitude) refreshAltitude();
     if (s.peers) refreshPeers();
+    if (s.groups) refreshGroups();
   }
 
   function refreshOperation() {
@@ -1025,7 +1104,9 @@
       const densityLabel = 'Yoğunluk %' + Math.round(100*d.density) + ' · ' + d.neighbors + ' komşu';
       text('tipDetails',s.net ? (s.hubs && d.hubId ? 'K' + d.hubId + ' · ' : '') + 'Pil ' + pct(d.battery) + ' · ' + radioState(d) : d.state === 'done' || d.state === 'failed' ? '' : densityLabel);
       const peer = d.held ? ' · ' + unit(d.heldBy) + ' yakın' : '';
-      text('tipStops',s.airspace?.altitude ? levelHint(d) :
+      const team = s.groups?.teamOf(d.id);
+      text('tipStops',s.airspace?.altitude ? levelHint(d) + (team ? ' · Grup ' + team.id +
+        (team.leader === d.id ? ' lideri' : '') : '') :
         d.queue?.length ? d.queue.length + ' görev sırada' : d.holds + ' müdahale' + peer);
     }
   }
@@ -1048,6 +1129,9 @@
   const adaptiveColumns = ['dogrudan_gonderim_firsati','atlanan_gonderim','araci_secimi','araci_degisimi','yeniden_yayin'];
   const energyColumns = ['radyo_gonderim','radyo_alim','radyo_gonderim_puan','radyo_alim_puan','radyo_toplam_puan',
     'pil_engeli_gonderim','pil_engeli_alim'];
+  const groupColumns = ['alt_suru_sayisi','alt_suru_uyesi','kurulan_alt_suru','en_cok_alt_suru',
+    'lider_degisimi','arizada_lider_devri','liderle_plan','lider_araci_secimi',
+    'son_lider_degisim_sn','son_grup','onceki_lider','yeni_lider','grup_hedefi','lider_degisim_nedeni'];
   function sampleRow() {
     const { time, stats, zones, scenario, mode } = s;
     const { flying, dropping, mean, held } = survey();
@@ -1126,6 +1210,12 @@
       if (e) row.push(e.txCount,e.rxCount,energyPoints(e.txCost),energyPoints(e.rxCost),energyPoints(e.total),
         e.blockedTx,e.blockedRx);
     }
+    if (count > 100) row.push(s.discovery.waveSize);
+    if (s.groups) {
+      const g = s.groups, l = g.last;
+      row.push(g.teams.length,g.active,g.formed,g.peak,g.changes,g.failovers,g.guided,g.relays,
+        l ? decimal(l.time) : '',l?.groupId,l?.from,l?.robotId,l?.target,l?.reason);
+    }
     if (s.mesh) {
       const m = s.mesh;
       row.push(m.split ? 'evet' : 'hayır',m.epoch,m.merges,m.merged,m.pending,m.localAssigned,m.localDelivered,
@@ -1142,6 +1232,12 @@
     if (s.discovery) {
       for (let i=sampledEvents;i<s.events.length;i++) {
         const e = s.events[i];
+        if (e.reason === 'failed' && (e.type === 'groupLeader' || e.type === 'groupClosed')) {
+          watch.leaderFailure = e;
+          if (e.type === 'groupLeader') watch.failover = e;
+          text('announce',e.type === 'groupLeader' ? 'Alt sürü ' + e.groupId + ' için yeni lider ' +
+            unit(e.robotId) + '.' : 'Lider arızası nedeniyle grup ' + e.groupId + ' dağıldı.');
+        }
         if (e.type === 'peerPaused' || e.type === 'peerResumed') text('announce',eventText(e)[0] + '.');
         if (e.type === 'zoneRejected' || e.type === 'hubRejected') watch.rejection = e;
         if (e.type === 'handover') {
@@ -1170,10 +1266,19 @@
     cancelAnimationFrame(frame);
     fastForward = playing = false;
     const multi = $('scenario').value === 'continuous' && $('hiveMode').value !== 'single';
+    const largeFleet = multi && $('environment').value !== 'off' && supportsPeers($('altitude').value);
+    for (const button of $$('[data-count]')) button.disabled = Number(button.dataset.count) > 100 && !largeFleet;
+    if (count > 100 && !largeFleet) {
+      selectCount(100);
+      text('announce','Bu planda üst sınır 100 robot. Filo 100 robota indirildi.');
+    }
     const one = $('ports').options[0];
     one.hidden = one.disabled = multi;
     if (multi && $('ports').value === '1') $('ports').value = '12';
     s = HiveEngine.create(settings());
+    $('fleetHint').hidden = largeFleet && count <= 100;
+    text('fleetHint',largeFleet ? 'Her dalgada en fazla ' + s.discovery.waveSize + ' taşıyıcı kalkar.' :
+      '250 ve 500 için sürekli operasyonda 3 kovan, açık hava sahası ve çok katmanlı irtifa seç.');
     setupHubs();
     for (const id of ['airBar','airReport','airFilter']) $(id).hidden = !s.airspace;
     $('environmentChoice').hidden = !s.operation;
@@ -1343,6 +1448,7 @@
   $('drill').addEventListener('change',changeDrill);
   $('channel').addEventListener('change',() => {
     $('radioPower').checked = $('channel').value === 'adaptive';
+    $('subswarm').checked = false;
     editPlan();
   });
   $('scenario').addEventListener('change',() => {
@@ -1363,7 +1469,7 @@
     editPlan();
   });
   for (const id of ['autoFail','autoBlackout','battery','target','ports','hiveMode','coordination','peerRange',
-    'radioPower','delayMs','loss','seed','policy','autoSurge']) {
+    'radioPower','subswarm','delayMs','loss','seed','policy','autoSurge']) {
     $(id).addEventListener('change',editPlan);
   }
   for (const button of $$('[data-need]')) button.addEventListener('click', () => {
@@ -1388,8 +1494,7 @@
     selectedId = Number($('failTarget').value) || null;
     paint();
   });
-  $('fail').addEventListener('click', () => {
-    if (!selectedId || !s.fail(selectedId)) return;
+  function afterFailure() {
     if (s.finished) {
       fastForward = playing = false;
       cancelAnimationFrame(frame);
@@ -1397,6 +1502,17 @@
     record();
     syncControls();
     paint();
+  }
+  $('fail').addEventListener('click', () => {
+    if (selectedId && s.fail(selectedId)) afterFailure();
+  });
+  // The suggested leader may change during a click or a fast-forward frame.
+  // Never substitute another robot for the one displayed to the operator.
+  $('failLeader').addEventListener('pointerdown', () => { watch.pressedLeader = watch.visibleLeader; });
+  $('failLeader').addEventListener('click', e => {
+    const id = e.detail ? watch.pressedLeader : watch.visibleLeader;
+    if (id && id === watch.visibleLeader && s.failLeader(id)) afterFailure();
+    else text('announce','Lider değişti. Güncel lideri kontrol ederek tekrar dene.');
   });
   // On narrow screens keep manual failure controls beside the playback controls.
   const narrow = matchMedia('(max-width:960px)');
@@ -1409,7 +1525,7 @@
   $('play').addEventListener('click',togglePlay);
   $('reset').addEventListener('click',reset);
   $('layers').addEventListener('click',() => toggleLayers($('layerPanel').hidden));
-  for (const layer of [layers.tilt,layers.peers]) {
+  for (const layer of [layers.tilt,layers.peers,layers.groups]) {
     layer.addEventListener('change',() => { clearTip(); describeMap(); });
   }
   for (const el of Object.values(layers)) el.addEventListener('change',paint);
@@ -1694,6 +1810,7 @@
   const meshEvents = new Set(['split','merged','localWave','localReport','syncWait']);
   const peerSafety = new Set(['peerFallback','peerPaused','peerResumed']);
   const peerEvents = new Set([...peerSafety,'peerRound','peerChoice','peerRelay','peerSwitch']);
+  const groupEvents = new Set(['groupFormed','groupLeader','groupClosed','groupGuide']);
   const airEvents = new Set(['zoneClosed','zoneOpened','zoneRejected','hubRejected','rerouted','overflight','wind']);
   const hubEvents = new Set([...hubChanges,'returnPlan','returning','home','waiting','charging','chargeResumed','charged','loading']);
   const rescueEvents = new Set(['failed','skippedFailure','pending','handover','pickup','recovered',
@@ -1706,7 +1823,9 @@
     $('newer').disabled = !offset;
     $('older').disabled = end === eventRows.length;
     text('eventRange',end ? (offset+1) + '–' + end + ' / ' + eventRows.length : '0');
-    text('emptyLog',s.operation && $('eventGroup').value === 'peerSwitch' ? 'Henüz aracı değişmedi.' :
+    text('emptyLog',s.operation && $('eventGroup').value === 'groupFailover' ? 'Henüz arızada liderlik devredilmedi.' :
+      s.operation && $('eventGroup').value === 'groupLeader' ? 'Henüz lider değişmedi.' :
+      s.operation && $('eventGroup').value === 'peerSwitch' ? 'Henüz aracı değişmedi.' :
       s.operation && $('eventGroup').value === 'peerRelay' ?
       'Henüz bir plan için aktarılan mesaj kullanılmadı.' : s.operation ? 'Bu grupta henüz olay yok.' :
       s.discovery ? 'Keşif robotları ihtiyaçları tespit ettiğinde ilk raporlar burada görünecek.' :
@@ -1737,13 +1856,15 @@
       if (!s.operation || group === 'all') return true;
       if (group === 'peers') return peerEvents.has(e.type);
       if (group === 'peerSafety') return peerSafety.has(e.type);
-      if (group === 'peerRelay' || group === 'peerSwitch') return e.type === group;
+      if (group === 'groups') return groupEvents.has(e.type);
+      if (group === 'groupFailover') return e.type === 'groupLeader' && e.reason === 'failed';
+      if (group === 'peerRelay' || group === 'peerSwitch' || group === 'groupLeader') return e.type === group;
       if (group === 'air') return airEvents.has(e.type) || (e.type === 'stranded' && e.reason === 'noRoute');
       if (group === 'mesh') return meshEvents.has(e.type);
       if (group === 'switches') return hubChanges.has(e.type);
       if (group === 'hub') return hubEvents.has(e.type);
       if (group === 'rescue') return rescueEvents.has(e.type);
-      return !peerEvents.has(e.type) && !airEvents.has(e.type) && !hubEvents.has(e.type) && e.type !== 'delivered' && e.type !== 'sortie';
+      return !groupEvents.has(e.type) && !peerEvents.has(e.type) && !airEvents.has(e.type) && !hubEvents.has(e.type) && e.type !== 'delivered' && e.type !== 'sortie';
     }).reverse();
     historyPage(0);
   }
@@ -1784,7 +1905,8 @@
     text('ledgerStats',clock(s.time) + ' · ' + s.stats.delivered + '/' + (objective() || '—') +
       ' teslim · ' + s.stats.handovers + ' ' + action +
       (s.discovery ? '' : ' · İlk dağıtımda ' + initialBids + ' teklif'));
-    $('eventGroup').value = s.peers?.channel?.adaptive?.switches ? 'peerSwitch' :
+    $('eventGroup').value = s.groups ? (s.groups.failovers ? 'groupFailover' : s.groups.changes ? 'groupLeader' : 'groups') :
+      s.peers?.channel?.adaptive?.switches ? 'peerSwitch' :
       usesRelay() && s.peers.channel.usedRelay ? 'peerRelay' :
       s.peers ? 'peers' : s.airspace ? 'air' : meshActive() ? 'mesh' : s.drill === 'hub' ? 'switches' :
       s.operation && s.drill !== 'none' ? 'rescue' : 'mission';
@@ -1895,6 +2017,8 @@
       (s.peers?.channel ? ';' + channelColumns.join(';') : '') +
       (s.peers?.channel?.adaptive ? ';' + adaptiveColumns.join(';') : '') +
       (s.peers?.channel?.energy ? ';' + energyColumns.join(';') : '') +
+      (count > 100 ? ';dalga_kapasitesi' : '') +
+      (s.groups ? ';' + groupColumns.join(';') : '') +
       (meshActive() ? ';' + meshColumns.join(';') : '');
     const lines = samples.slice();
     if (lines.at(-1)[3] !== decimal(s.time)) lines.push(sampleRow());
@@ -1909,6 +2033,7 @@
       (s.peers?.channel ? '-' + [s.peers.channel.mode,s.peers.channel.delayMs + 'ms',
         s.peers.channel.loss + 'pct',s.peers.channel.seed].join('-') : '') +
       (s.peers?.channel?.energy ? '-power' : '') +
+      (s.groups ? '-groups' : '') +
       (s.hubs ? '-' + s.hiveMode : '') + (s.operation && s.drill !== 'none' ? '-' + s.drill : '') +
       (meshActive() && !mergeTime() ? '-partition' : '') + '.csv';
     link.click();

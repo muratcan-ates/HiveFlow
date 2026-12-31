@@ -54,8 +54,9 @@
   // empty for the hive marker and an extra ring empty for the drop zone label.
   function lattice(center, n, pitch, inner) {
     const points = [];
-    for (let q = -7; q <= 7; q++) {
-      for (let r = -7; r <= 7; r++) {
+    const bound = n<=100 ? 7 : Math.ceil(Math.sqrt(n));
+    for (let q = -bound; q <= bound; q++) {
+      for (let r = -bound; r <= bound; r++) {
         const d = q * q + q * r + r * r;
         if (d < inner) continue;
         points.push({ x: center.x + pitch * (q + r / 2),
@@ -290,16 +291,28 @@
     // Keep stable robot order, but don't visit pairs on the ground. During
     // a charging bottleneck only a fraction of the fleet can be in the air.
     const indices = [];
-    for (let i = 0; i < s.drones.length; i++) if (active(s.drones[i])) indices.push(i);
+    let travel = 0;
+    for (let i = 0; i < s.drones.length; i++) {
+      if (!active(s.drones[i])) continue;
+      indices.push(i);
+      travel = Math.max(travel,Math.abs(moves[i].x),Math.abs(moves[i].y));
+    }
+    // Each axis can close by at most twice the largest displacement. Only
+    // discard pairs that cannot reach the guard OR lower the recorded minimum.
+    // A hold only shortens this bound, including during a second pass.
+    const bound = Math.max(DIAMETER+0.1,s.stats.minDistance)+2*travel+1e-9;
     let changed, min2;
     do {
       changed = false;
       min2 = Infinity;
       for (let u = 0; u < indices.length; u++) {
         const i = indices[u];
+        const a = s.drones[i];
         for (let v = 0; v < u; v++) {
           const j = indices[v];
-          const d2 = sweptDistance2(s.drones[i], s.drones[j], moves[i], moves[j]);
+          const b = s.drones[j];
+          if (Math.abs(a.x-b.x)>bound || Math.abs(a.y-b.y)>bound) continue;
+          const d2 = sweptDistance2(a,b,moves[i],moves[j]);
           min2 = Math.min(min2, d2);
           if (d2 >= GUARD_DISTANCE2) continue;
           // Prefer holding just the follower, leaving the leader free to clear.
@@ -322,6 +335,7 @@
     s.stats.minDistance = Math.min(s.stats.minDistance, Math.sqrt(min2));
     // A collision count is the number of ticks with at least one contact.
     if (min2 <= DIAMETER ** 2) s.stats.collisions++;
+    return indices;
   }
 
   function tick(s, frames, controls, survey, moves, last) {
@@ -339,6 +353,13 @@
     const ease = t * t * (3 - 2 * t);
     for (let i = 0; i < s.drones.length; i++) {
       const d = s.drones[i];
+      // A grounded robot without an itinerary cannot depart on this tick.
+      // Clear its last landing velocity once before it sits at a charger.
+      if (s.airspace && !d.itinerary && !active(d)) {
+        d.vx = d.vy = 0;
+        if (s.airspace.altitude) d.vz = 0;
+        continue;
+      }
       const p = a.points[i], q = b.points[i];
       const m = moves[i];
       m.x = m.y = m.dx = m.dy = m.brake = m.risk = 0;
@@ -372,10 +393,11 @@
       if (s.mode === 'density') densitySteer(s.drones, moves, controls, s.densityOverride);
     }
     if (s.disruption) limit(s, moves);
-    guard(s, moves);
-    if (s.airspace && s.drones.some((d,i)=>active(d) && !traffic.valid(s,d,moves[i]))) return;
+    const flying = guard(s, moves);
+    if (s.airspace && flying.some(i=>!traffic.valid(s,s.drones[i],moves[i]))) return;
     let held = 0;
-    s.drones.forEach((d, i) => {
+    for (const i of s.airspace ? flying : s.drones.keys()) {
+      const d = s.drones[i];
       const m = moves[i];
       const nextProgress = d.state === 'drop'
         ? Math.min(1, d.progress + DT / (2 + (d.id % 5) * 0.25)) : d.progress;
@@ -383,7 +405,7 @@
       const charge = d.battery;
       if (s.net && active(d) && !network.spend(d, m, nextProgress - d.progress)) {
         relay.fail(s, d.id, 'battery');
-        return;
+        continue;
       }
       if (s.airspace && active(d)) {
         s.airspace.distance += Math.hypot(m.x,m.y)+Math.abs(m.z ?? 0);
@@ -435,7 +457,7 @@
           (d.id !== pause.id || s.time >= pause.end) && d.vx * d.vx + d.vy * d.vy < 1) {
         s.stats.slowSteps++;
       }
-    });
+    }
     s.stats.maxHeld = Math.max(s.stats.maxHeld, held);
     if (s.charging) charging.advance(s,DT);
     if (s.operation) operation.advance(s,DT,frames);
@@ -450,27 +472,32 @@
     if (survey) survey.update(frames,DIAMETER);
     else if (s.charging) charging.dispatch(s, DIAMETER);
     else if (s.tasks) relay.launch(s, DIAMETER);
-    if (!inTransit || !recovery) sense(s.drones);
+    // Sample before traffic.prepare stages the new departures. On large
+    // fleets the density display only needs a sample for visible frames.
+    if (s.drones.length>100 ? last || s.finished || s.mesh?.awaiting : !inTransit || !recovery) {
+      sense(s.drones);
+    }
   }
 
   // Drills replay operator actions on the same simulation clock as manual
   // runs. Defaults are fixed so an unrelated control cannot change a drill.
   function create(options = {}) {
     const { drill = 'none' } = options;
-    const splitDrill = drill==='regroup' || drill==='economy';
+    const splitDrill = drill==='regroup' || drill==='economy' || drill==='leadership';
     const peerDrill = splitDrill || drill==='neighbors' || drill==='silence';
     const layeredDrill = drill === 'altitude' || peerDrill;
     if (!layeredDrill && !['none','handover','scout','hub','partition','weather'].includes(drill)) throw new RangeError('Unknown drill');
     const { count = 36, scenario = 'balanced', adaptive, mode:requestedMode,
       densityOverride = null, autoFail = true, autoOutage = true,
       coordination = 'central', peerRange = 120,
-      channel = 'instant', radioPower = channel==='adaptive', delayMs = 300, loss = 20, seed = 42,
+      subswarm = false, channel = 'instant', radioPower = channel==='adaptive', delayMs = 300, loss = 20, seed = 42,
       policy = 'dance', environment = 'off', altitude = 'off', autoSurge = true, target = 100, ports = 12, hiveMode = 'single',
       power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : layeredDrill || ['hub','partition','weather'].includes(drill) ? {
         environment:layeredDrill || drill === 'weather' ? 'wind' : 'off',
         altitude:layeredDrill ? 'layers' : 'off',
         coordination:peerDrill ? 'local' : 'central',
-        channel:drill==='economy' ? 'adaptive' : drill==='regroup' ? 'relay' : 'instant',
+        subswarm:drill==='leadership',
+        channel:drill==='regroup' ? 'relay' : splitDrill ? 'adaptive' : 'instant',
         // Seed 4 makes the alternate path visible at the first R1 closure.
         seed:splitDrill ? 4 : 42,
         scenario:'continuous', hiveMode:'smart', policy:'fairDance', autoFail:drill === 'partition',
@@ -488,6 +515,9 @@
         (coordination === 'local' && !['layers','adaptive'].includes(altitude))) {
       throw new RangeError('Local coordination requires multi-layer flights');
     }
+    if (typeof subswarm!=='boolean' || (subswarm && channel!=='adaptive')) {
+      throw new RangeError('Subgroups require the adaptive plan channel');
+    }
     if (typeof radioPower!=='boolean' || (radioPower && channel==='instant')) {
       throw new RangeError('Radio energy requires the delayed plan channel');
     }
@@ -501,8 +531,12 @@
       throw new RangeError('Multiple hives require continuous service and a valid return policy');
     }
     let mode = requestedMode;
-    if (!Number.isInteger(count) || count < 1 || count > 100) {
-      throw new RangeError('count must be an integer from 1 to 100');
+    const largeFleet = count>100;
+    if (!Number.isInteger(count) || count < 1 || count > 500) {
+      throw new RangeError('count must be an integer from 1 to 500');
+    }
+    if (largeFleet && (scenario!=='continuous' || hiveMode==='single' || !['layers','adaptive'].includes(altitude))) {
+      throw new RangeError('More than 100 robots require continuous service, three hives and three flight layers');
     }
     if (!['balanced', 'urgent', 'corridor', 'braking', 'relay', 'network', 'recharge','discovery','continuous'].includes(scenario)) {
       throw new RangeError('Unknown scenario');
@@ -520,8 +554,11 @@
     if (densityOverride !== null && (mode !== 'density' || !Number.isFinite(densityOverride) ||
       densityOverride < 0 || densityOverride > 1)) throw new RangeError('Invalid density override');
     const zones = ZONES.map(z => ({ ...z }));
-    const pitch = Math.min(32, 208 / Math.sqrt(count));
-    const start = lattice(HIVE, count, pitch, 1);
+    const pitch = largeFleet ? hubs.PAD_PITCH : Math.min(32, 208 / Math.sqrt(count));
+    const scouts = zones.map(discovery.scoutStart);
+    const facilities = hiveMode==='single' ? null : hubs.create(ports,lattice,count,scouts);
+    const start = largeFleet ? scouts.concat(Array.from({length:count-scouts.length},(_,i)=>
+      facilities[i%3].pads[Math.floor(i/3)])) : lattice(HIVE,count,pitch,1);
     const exploring = scenario === 'discovery' || scenario === 'continuous';
     const connected = scenario === 'network' || scenario === 'recharge' || exploring;
     const plan = exploring ? {tasks:[],goals:start} :
@@ -560,6 +597,7 @@
           tick(s, frames, controls, survey, moves, remainder < DT - 1e-10);
           const radio=s.peers?.channel;
           if (radio) radio.advance();
+          s.groups?.refresh();
           if (s.airspace) traffic.prepare(s);
           if (radio) {
             if (s.finished && radio.pending) radio.reset();
@@ -570,6 +608,11 @@
           if (layeredDrill && (s.time === 18 || s.time === 45)) s.setRestriction(s.time === 18);
           if (drill === 'partition' && (s.time === 12 || s.time === 150)) s.setPartition(s.time === 12);
           if (splitDrill && (s.time===20 || s.time===60)) s.setPartition(s.time===20);
+          if (drill==='leadership' && s.time===24 && !s.failLeader()) {
+            s.events.push({type:'skippedFailure',time:s.time,robotId:null,taskId:null,target:null,
+              from:null,bids:0,reason:'noFlight'});
+          }
+          if (s.finished && s.groups?.active) s.groups.refresh(true);
           // A manual split may exhaust all local work. Stop here instead
           // of consuming the remaining batch or timing out during the pause.
           if (s.mesh?.awaiting) { remainder = 0; break; }
@@ -583,7 +626,7 @@
       if (scenario === 'continuous') operation.attach(s,target,ports);
       if (exploring) survey = discovery.attach(s, policy, autoSurge, lattice);
       if (hiveMode !== 'single') {
-        s.hubs = hubs.create(ports,lattice);
+        s.hubs = facilities;
         for (const h of s.hubs) h.parked = [];
         // Keep the three original scouts. Distribute carriers before charging
         // or building the first radio snapshot, without moving them later.
@@ -598,11 +641,13 @@
           s.peers?.channel?.reset();
           network.refresh(s);
           survey.sync(true);
+          s.groups?.refresh(true);
           sense(s.drones);
           return true;
         };
         s.setHub = (id,online) => {
           if (!operation.setHub(s,id,online)) return false;
+          s.groups?.refresh(true);
           if (s.airspace) traffic.prepare(s);
           network.refresh(s);
           survey.sync();
@@ -613,6 +658,7 @@
       if (connected) network.attach(s, power, autoOutage);
       if (s.operation) operation.prepare(s);
       if (coordination === 'local') peers.attach(s,peerRange,{channel,delayMs,loss,seed,radioPower});
+      if (subswarm) (typeof module!=='undefined' && module.exports ? require('./groups.js') : globalThis.HiveGroups).attach(s);
       if (environment !== 'off') traffic.attach(s,environment,altitude);
       if (scenario === 'recharge') charging.attach(s);
       s.fail = id => {
@@ -623,6 +669,7 @@
         if (s.operation) operation.remove(s,id);
         if (s.net) network.refresh(s);
         if (survey) survey.sync();
+        s.groups?.refresh(true);
         sense(s.drones);
         return true;
       };
@@ -631,6 +678,7 @@
         s.mute = (id,value) => {
           if (!mute(id,value)) return false;
           if (value) s.peers?.channel?.reset(id);
+          s.groups?.refresh(true);
           survey.sync();
           return true;
         };

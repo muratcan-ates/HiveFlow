@@ -22,6 +22,17 @@
     // One direct and one alternate copy per ordered pair. Route segments
     // are immutable. Their identity changes on every accepted replacement.
     const cache=s.drones.map(()=>new Map());
+    // A large fleet can have hundreds of parked craft. Scan the current
+    // flight cohort once per transmission tick, preserving robot ID order.
+    let liveAt=-1, live;
+    function cohort(now) {
+      if (s.drones.length<=100) return s.drones;
+      if (now!==liveAt) {
+        liveAt=now;
+        live=s.drones.filter(inTraffic);
+      }
+      return live;
+    }
     const c=s.peers.channel={mode,delayMs,loss,seed,
       sent:0,dropped:0,rejected:0,received:0,pending:0,forwarded:0,
       usedDirect:0,usedRelay:0,recovered:0,isolated:0,maxAgeMs:0,
@@ -41,11 +52,12 @@
     };
     if (radioPower) c.energy=(node ? require('./radio-energy.js') : globalThis.HiveRadioEnergy).attach(s);
     const adaptive=mode==='adaptive' ?
-      (node ? require('./adaptive.js') : globalThis.HiveAdaptive).attach(s,c,distance,delay) : null;
+      (node ? require('./adaptive.js') : globalThis.HiveAdaptive).attach(s,c,distance,delay,cohort) : null;
     const open=()=>!s.finished && s.peers.enabled && !s.net.blackout;
     const linked=(a,b)=>distance(s,a,b)<=s.peers.range;
 
     function reset(id) {
+      liveAt=-1;
       adaptive?.reset(id);
       for (const [time,packets] of queue) {
         const keep=id ? packets.filter(p=>p.from!==id && p.via!==id && p.to!==id) : [];
@@ -91,7 +103,7 @@
       last.set(d,{plan,time:now});
       const neighbors=[];
       let delegate=null, best=Infinity;
-      for (const to of s.drones) {
+      for (const to of cohort(now)) {
         const length=distance(s,d,to);
         if (length>s.peers.range) continue;
         neighbors.push(to.id);
@@ -137,7 +149,7 @@
         for (const id of p.targets) forward(s.drones[id-1]);
         if (sent) c.adaptive.forwardedGroups++;
       } else {
-        for (const other of s.drones) forward(other);
+        for (const other of cohort(now)) forward(other);
       }
     }
 

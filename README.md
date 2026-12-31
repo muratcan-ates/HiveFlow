@@ -6,6 +6,27 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında hem tek düzlemde hem üç irtifa katmanında uçuşları gösteriyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 1.6 · Alt sürüler ve lider devri
+
+**Bir grubun lideri arızalanırsa uçuşu kim koordine eder, kapsülü kim kurtarır?** Aynı hedefe giden ve birbirine yakın taşıyıcılar, en fazla sekiz robotluk alt sürüler kurabilir. Liderin planı üyeye ulaşırsa üye, zaman ve çakışma kontrollerinden sonra aynı irtifayı seçebilir.
+
+1. Tarayıcıda `index.html` dosyasını aç ve **Arıza deneyi → Lider devri → Başlat** seç. 23. saniyede duraklatıp **HF-007** robotunu seç. Turkuaz kesikli çizgiler grubunu, baklava işareti lideri gösterir.
+2. Devam et. Kovanlar ayrı çalışırken 24. saniyede HF-004 arızalanır. HF-007 liderliği alır. **Görevler → Arızada lider devri** filtresinden değişimi incele.
+3. **Sonuca git** ile operasyonu tamamla. HF-034, 7 numaralı görevi ayrı bir seçimle üstlenir ve 95,17. saniyede teslim eder. 36 robotluk deneyde 100 kapsül teslim edilir.
+
+**250 veya 500 robotu denemek için** Standart plan içinde Sürekli operasyon, üç kovan, Binalar ve rüzgâr ve 3B · Üç katman seç. **Uçuş planı → Komşularla → Plan kanalı → Uyarlı** yoluyla **Alt sürüler** kutusunu aç. Taşıyıcılar dalga başına en fazla 96 robotla kalkar.
+
+| 1.000 kapsül, alt sürüler açık | 100 robot | 250 robot | 500 robot |
+|---|---:|---:|---:|
+| Görev alan farklı taşıyıcı | 97 | 247 | 497 |
+| Aynı anda en çok alt sürü | 10 | 19 | 19 |
+| Merkezde yenilenen plan | 441 | 760 | 644 |
+| Operasyon süresi | 939,60 sn | 673,93 sn | 749,03 sn |
+
+500 robotta alt sürüler merkezde yenilenen planları 680’den 644’e indirdi. Operasyon 2,86 saniye uzadı. 250 robotta hem süre hem yeniden planlama sayısı arttı. Bu yüzden alt sürüler isteğe bağlı. Seçim süresi ve seçim mesajlarının pil maliyeti henüz modellenmiyor.
+
+[Dokuz koşunun karşılaştırması, lider seçimi ve model sınırları](docs/alt-suruler.md)
+
 ## 1.5 · Akıllı aktarım ve radyo tüketimi
 
 **Her robotun aynı planı yarım saniyede bir duyması gerekiyor mu?** Uyarlı kanal, yeni rotaları ve yeni komşuları önceliklendirir. Yakında karar verecek bir robot varsa mesajın zamanında ulaşıp ulaşamayacağını hesaba katar. Kalabalık gruplarda aktarma görevini son saniyede daha az iş almış robotlara dağıtır.
@@ -297,6 +318,7 @@ HTML, CSS ve JavaScript ile çalışır. Test ve derleme için Node.js 20 veya �
 
 ```sh
 node --test
+node scripts/group-sweep.js
 node scripts/adaptive-sweep.js
 node scripts/channel-sweep.js
 node scripts/peer-sweep.js
@@ -319,6 +341,7 @@ node scripts/build.js
 ```
 
 - Testler görev paylaşımını, yoğunluk ölçümünü, fren sonrası toparlanmayı ve teslimatları kontrol eder. 48 referans koşusunda iki adım arasındaki en küçük mesafe bağımsız olarak da hesaplanır.
+- Alt sürü taraması 100, 250 ve 500 robotta aynı görevleri gruplar açık ve kapalı olarak çalıştırır. Her filo için ayrıca bir lider arızası sınanır. Tek bir filoyu çalıştırmak için `node scripts/group-sweep.js 500` yeterli.
 - Akıllı aktarım taraması eski aktarım kuralını uyarlı kanalla eşleştirir ve uzun görevde doğrudan iletimi de sınar. Her robotun radyo harcaması filo toplamıyla karşılaştırılır.
 - Plan aktarımı taraması iki filo boyutunda doğrudan ve aktarmalı kanalları karşılaştırır. Gönderimlerin toplamını, karar mesajlarını, teslimatları, dönüşleri ve uçuş aralığını denetler.
 - Komşu koordinasyonu taraması, iki filo ve iki irtifa kuralında merkezi planı üç radyo menziliyle karşılaştırır. 16 koşuda 8.800 teslimat doğrulandı. Her koşuda mesajlar, irtifa değişimleri ve merkezde yenilenen planlar olay kayıtlarıyla karşılaştırılır.
