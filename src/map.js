@@ -705,7 +705,22 @@ function flightMap(canvas, controls) {
         ctx.stroke();
       }
     }
-    if (s.peers.channel?.mode==='relay' && !s.net.blackout) drawPeerRelays(s,selected);
+    const channel = s.peers.channel;
+    if (channel && !s.net.blackout && (channel.mode==='relay' || channel.adaptive)) {
+      drawPeerRelays(s,selected);
+      // This marks the latest election, not receipt of the packet. Retain
+      // the record in the report when either endpoint leaves this link.
+      const last = channel.adaptive?.last;
+      if (last && !s.finished && s.time-last.time<=1.5 &&
+          (!selected || selected.id===last.from || selected.id===last.via) &&
+          links.some(l=>l.from===last.from && l.to===last.via || l.to===last.from && l.from===last.via)) {
+        const bridge=s.drones[last.via-1], point=project(bridge);
+        const radius=bridge.state==='scouting' ? (mobile ? 36 : 31) : mobile ? 25 : 21;
+        ctx.setLineDash([radius*.8,radius*.247]);
+        disk(point.x,point.y,radius,null,dark,6);
+        disk(point.x,point.y,radius,null,'#8edaff',3);
+      }
+    }
     ctx.restore();
   }
 

@@ -457,20 +457,22 @@
   // runs. Defaults are fixed so an unrelated control cannot change a drill.
   function create(options = {}) {
     const { drill = 'none' } = options;
-    const peerDrill = ['neighbors','silence','regroup'].includes(drill);
+    const splitDrill = drill==='regroup' || drill==='economy';
+    const peerDrill = splitDrill || drill==='neighbors' || drill==='silence';
     const layeredDrill = drill === 'altitude' || peerDrill;
     if (!layeredDrill && !['none','handover','scout','hub','partition','weather'].includes(drill)) throw new RangeError('Unknown drill');
     const { count = 36, scenario = 'balanced', adaptive, mode:requestedMode,
       densityOverride = null, autoFail = true, autoOutage = true,
       coordination = 'central', peerRange = 120,
-      channel = 'instant', delayMs = 300, loss = 20, seed = 42,
+      channel = 'instant', radioPower = channel==='adaptive', delayMs = 300, loss = 20, seed = 42,
       policy = 'dance', environment = 'off', altitude = 'off', autoSurge = true, target = 100, ports = 12, hiveMode = 'single',
       power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : layeredDrill || ['hub','partition','weather'].includes(drill) ? {
         environment:layeredDrill || drill === 'weather' ? 'wind' : 'off',
         altitude:layeredDrill ? 'layers' : 'off',
-        coordination:peerDrill ? 'local' : 'central', channel:drill==='regroup' ? 'relay' : 'instant',
+        coordination:peerDrill ? 'local' : 'central',
+        channel:drill==='economy' ? 'adaptive' : drill==='regroup' ? 'relay' : 'instant',
         // Seed 4 makes the alternate path visible at the first R1 closure.
-        seed:drill==='regroup' ? 4 : 42,
+        seed:splitDrill ? 4 : 42,
         scenario:'continuous', hiveMode:'smart', policy:'fairDance', autoFail:drill === 'partition',
       } : {
         scenario:'continuous', count:12, power:'full', autoFail:drill === 'handover',
@@ -486,7 +488,10 @@
         (coordination === 'local' && !['layers','adaptive'].includes(altitude))) {
       throw new RangeError('Local coordination requires multi-layer flights');
     }
-    if (!['instant','direct','relay'].includes(channel) || (channel!=='instant' && coordination!=='local')) {
+    if (typeof radioPower!=='boolean' || (radioPower && channel==='instant')) {
+      throw new RangeError('Radio energy requires the delayed plan channel');
+    }
+    if (!['instant','direct','relay','adaptive'].includes(channel) || (channel!=='instant' && coordination!=='local')) {
       throw new RangeError('Packet simulation requires local coordination');
     }
     if (![100,300,600].includes(delayMs) || ![0,20,50,100].includes(loss) ||
@@ -564,7 +569,7 @@
           if (drill === 'silence' && (s.time === 16 || s.time === 19)) s.setPeerRadio(s.time === 19);
           if (layeredDrill && (s.time === 18 || s.time === 45)) s.setRestriction(s.time === 18);
           if (drill === 'partition' && (s.time === 12 || s.time === 150)) s.setPartition(s.time === 12);
-          if (drill==='regroup' && (s.time===20 || s.time===60)) s.setPartition(s.time===20);
+          if (splitDrill && (s.time===20 || s.time===60)) s.setPartition(s.time===20);
           // A manual split may exhaust all local work. Stop here instead
           // of consuming the remaining batch or timing out during the pause.
           if (s.mesh?.awaiting) { remainder = 0; break; }
@@ -607,7 +612,7 @@
       }
       if (connected) network.attach(s, power, autoOutage);
       if (s.operation) operation.prepare(s);
-      if (coordination === 'local') peers.attach(s,peerRange,{channel,delayMs,loss,seed});
+      if (coordination === 'local') peers.attach(s,peerRange,{channel,delayMs,loss,seed,radioPower});
       if (environment !== 'off') traffic.attach(s,environment,altitude);
       if (scenario === 'recharge') charging.attach(s);
       s.fail = id => {

@@ -6,6 +6,33 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında hem tek düzlemde hem üç irtifa katmanında uçuşları gösteriyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 1.5 · Akıllı aktarım ve radyo tüketimi
+
+**Her robotun aynı planı yarım saniyede bir duyması gerekiyor mu?** Uyarlı kanal, yeni rotaları ve yeni komşuları önceliklendirir. Yakında karar verecek bir robot varsa mesajın zamanında ulaşıp ulaşamayacağını hesaba katar. Kalabalık gruplarda aktarma görevini son saniyede daha az iş almış robotlara dağıtır.
+
+1. Tarayıcıda `index.html` dosyasını aç ve **Arıza deneyi → Akıllı aktarım → Başlat** seç. 18. saniye civarında duraklatıp **HF-006** robotunu seç.
+2. **Görevler → Aracı değişimleri** altında HF-009’dan HF-012’ye geçişi bul. Mavi halka güncel aracı seçimini kısa süre gösterir. **Radyo tüketimi → Robotlara göre radyo tüketimi** bölümünde her robotun gönderim ve alım maliyetini incele.
+3. **Sonuca git** ile 100 kapsülün teslimini izle. Örnek senaryoda 25.364 olası doğrudan gönderimin 15.287’si atlandı. 10.077 doğrudan ve 1.074 aktarmalı gönderim yapıldı.
+
+**Kendi karşılaştırman için** üç katmanlı uçuşta **Uçuş planı → Komşularla** seç. **Plan kanalı** menüsünden **Aktarmalı** ve **Uyarlı** seçeneklerini aynı kayıp dizisiyle ayrı ayrı çalıştır. İkisinde de **Radyo pil maliyeti** açık olsun. Bu ayar eski kanallarda varsayılan olarak kapalıdır.
+
+### 100 robot ve 1.000 kapsül
+
+120 birim menzil, bağlantı başına 300 ms gecikme, %20 kayıp olasılığı ve 42 numaralı dizi. Her üç yöntemde de radyo maliyeti açıktır.
+
+| Ölçüm | Doğrudan | Aktarmalı | Uyarlı |
+|---|---:|---:|---:|
+| Gönderilen paket | 835.208 | 1.450.378 | 379.664 |
+| Radyo tüketimi | 259,949 | 452,642 | 119,329 |
+| Uçuş ve teslimat tüketimi | 34.285,902 | 34.461,843 | 34.344,493 |
+| Toplam pil puanı | 34.545,851 | 34.914,485 | 34.463,822 |
+| Merkezde yenilenen plan | 495 | 499 | 469 |
+| Operasyon süresi | 933,33 sn | 942,27 sn | 932,50 sn |
+
+Uyarlı yöntem bu koşuda önceki aktarım kuralına göre %73,82 daha az paket gönderdi. Radyo tüketimi %73,64, toplam pil tüketimi %1,29 azaldı. 13 eşleştirilmiş karşılaştırmanın tamamında paket sayısı düştü. Toplam pil tüketimi dokuzunda azaldı, dördünde arttı.
+
+Radyo katsayıları simülasyon varsayımıdır. [27 koşu, pil modeli ve aracı seçim kuralları](docs/akilli-aktarim.md)
+
 ## 1.4 · Gecikme, paket kaybı ve aracı robotlar
 
 **Bir robot komşusunun planını duyamazsa başka bir robot iletebilir mi?** Yeni **Aktarmalı** kanalda gönderen, menzilindeki bir robotu aracı seçer. O robot da mesajı bir kez iletebilir. Karar anında geçerli bir doğrudan kopya varsa o kullanılır. Merkez, duyulmayan trafikle çakışan önerileri yeniden planlar.
@@ -270,6 +297,7 @@ HTML, CSS ve JavaScript ile çalışır. Test ve derleme için Node.js 20 veya �
 
 ```sh
 node --test
+node scripts/adaptive-sweep.js
 node scripts/channel-sweep.js
 node scripts/peer-sweep.js
 node scripts/altitude-sweep.js
@@ -291,6 +319,7 @@ node scripts/build.js
 ```
 
 - Testler görev paylaşımını, yoğunluk ölçümünü, fren sonrası toparlanmayı ve teslimatları kontrol eder. 48 referans koşusunda iki adım arasındaki en küçük mesafe bağımsız olarak da hesaplanır.
+- Akıllı aktarım taraması eski aktarım kuralını uyarlı kanalla eşleştirir ve uzun görevde doğrudan iletimi de sınar. Her robotun radyo harcaması filo toplamıyla karşılaştırılır.
 - Plan aktarımı taraması iki filo boyutunda doğrudan ve aktarmalı kanalları karşılaştırır. Gönderimlerin toplamını, karar mesajlarını, teslimatları, dönüşleri ve uçuş aralığını denetler.
 - Komşu koordinasyonu taraması, iki filo ve iki irtifa kuralında merkezi planı üç radyo menziliyle karşılaştırır. 16 koşuda 8.800 teslimat doğrulandı. Her koşuda mesajlar, irtifa değişimleri ve merkezde yenilenen planlar olay kayıtlarıyla karşılaştırılır.
 - İrtifa taraması sabit 16 birimi, üç katmanı ve akıllı seçimi iki filo ve iki R1 takvimiyle karşılaştırır. 12 koşuda 6.600 teslimat tamamlandı. Temas veya saha ihlali kaydedilmedi.

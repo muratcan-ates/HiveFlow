@@ -39,8 +39,8 @@ function verify(s) {
   for (const e of relays) assert.equal(new Set([e.from,e.via,e.robotId]).size,3);
 }
 
-function run(count,target,delayMs,loss,seed,channel) {
-  const s=create({...base,count,target,delayMs,loss,seed,channel});
+function run(count,target,delayMs,loss,seed,channel,options={}) {
+  const s=create({...base,...options,count,target,delayMs,loss,seed,channel});
   for (const [t,control,value] of [[18,'setRestriction',true],[20,'setPartition',true],
     [45,'setRestriction',false],[60,'setPartition',false]]) {
     s.step(t-s.time);
@@ -69,7 +69,10 @@ function sweep(count,target,seeds,settings) {
   }
 }
 
-sweep(36,100,[42,7,91],[[300,20],[300,50]]);
-sweep(100,100,[42],[[100,20],[300,20],[600,20],[300,0],[300,50],[300,100]]);
-sweep(100,1000,[42],[[300,20]]);
-console.log('\n'+runs+' koşu · '+delivered+' teslimat · 0 temas · 0 saha ihlali');
+module.exports={run,fmt};
+if (require.main===module) {
+  sweep(36,100,[42,7,91],[[300,20],[300,50]]);
+  sweep(100,100,[42],[[100,20],[300,20],[600,20],[300,0],[300,50],[300,100]]);
+  sweep(100,1000,[42],[[300,20]]);
+  console.log('\n'+runs+' koşu · '+delivered+' teslimat · 0 temas · 0 saha ihlali');
+}

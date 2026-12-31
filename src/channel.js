@@ -2,6 +2,7 @@
 // Each advertisement authorizes at most one neighbor to rebroadcast it once.
 (function () {
   'use strict';
+  const node=typeof module!=='undefined' && module.exports;
   const HZ=30, INTERVAL=15, TTL=45;
   const clock=s=>Math.round(s.time*HZ);
 
@@ -15,7 +16,7 @@
     return ((x^(x>>>16))>>>0)/4294967296;
   }
 
-  function attach(s,{channel:mode,delayMs,loss,seed},distance,destination,inTraffic) {
+  function attach(s,{channel:mode,delayMs,loss,seed,radioPower},distance,destination,inTraffic) {
     const delay=delayMs*HZ/1000;
     const queue=new Map(), last=new WeakMap();
     // One direct and one alternate copy per ordered pair. Route segments
@@ -26,7 +27,7 @@
       usedDirect:0,usedRelay:0,recovered:0,isolated:0,maxAgeMs:0,
       get routes() {
         const routes=[];
-        if (mode==='relay' && open()) {
+        if (mode!=='direct' && open()) {
           for (const to of s.drones) for (const [id,copies] of cache[to.id-1]) {
             if (!copies.relay) continue;
             const from=s.drones[id-1];
@@ -38,10 +39,14 @@
       },
       advance,publish,reset,lookup,record,
     };
+    if (radioPower) c.energy=(node ? require('./radio-energy.js') : globalThis.HiveRadioEnergy).attach(s);
+    const adaptive=mode==='adaptive' ?
+      (node ? require('./adaptive.js') : globalThis.HiveAdaptive).attach(s,c,distance,delay) : null;
     const open=()=>!s.finished && s.peers.enabled && !s.net.blackout;
     const linked=(a,b)=>distance(s,a,b)<=s.peers.range;
 
     function reset(id) {
+      adaptive?.reset(id);
       for (const [time,packets] of queue) {
         const keep=id ? packets.filter(p=>p.from!==id && p.via!==id && p.to!==id) : [];
         const removed=packets.length-keep.length;
@@ -60,16 +65,22 @@
     }
 
     function enqueue(packet,now) {
+      // A failed transmission still consumes TX energy. A denied attempt
+      // never enters the loss sampler, the queue or the sent count.
+      if (c.energy && !c.energy.tx(s.drones[(packet.via || packet.from)-1],s.drones[packet.to-1])) {
+        return false;
+      }
       c.sent++;
       if (packet.via) c.forwarded++;
       if (sample(seed,now,packet.from,packet.via,packet.to)*100<loss) {
         c.dropped++;
-        return;
+        return true;
       }
       const due=now+delay;
       if (!queue.has(due)) queue.set(due,[]);
       queue.get(due).push(packet);
       c.pending++;
+      return true;
     }
 
     function publish(d) {
@@ -89,9 +100,13 @@
         const score=Math.abs(length-.7*s.peers.range);
         if (mode==='relay' && score<best) { delegate=to.id; best=score; }
       }
+      const choice=adaptive?.select(d,neighbors,now);
+      if (choice) delegate=choice.winner?.id;
       const data={segments:plan.segments,level:plan.level,destination:destination(d)};
-      for (const to of neighbors) {
-        enqueue({from:d.id,via:null,to,at:now,data,forward:to===delegate},now);
+      for (const to of choice?.send ?? neighbors) {
+        const packet={from:d.id,via:null,to,at:now,data,forward:to===delegate};
+        if (packet.forward && choice) packet.targets=choice.winner.targets;
+        if (enqueue(packet,now) && choice) adaptive.sent(d,to,choice.winner,now);
       }
     }
 
@@ -107,15 +122,22 @@
       const from=s.drones[p.from-1], to=s.drones[p.to-1];
       c.pending--;
       if (!valid(p,from,to,from.itinerary,now)) { c.rejected++; return; }
+      if (c.energy && !c.energy.rx(to)) { c.rejected++; return; }
       c.received++;
       const row=cache[to.id-1];
       if (!row.has(p.from)) row.set(p.from,{});
       row.get(p.from)[p.via ? 'relay' : 'direct']=p;
       if (!p.forward) return;
-      for (const other of s.drones) {
-        if (other.id!==p.from && linked(to,other)) {
-          enqueue({from:p.from,via:p.to,to:other.id,at:p.at,data:p.data,forward:false},now);
-        }
+      let sent=false;
+      const forward=other=>{
+        if (other.id!==p.from && linked(to,other) &&
+            enqueue({from:p.from,via:p.to,to:other.id,at:p.at,data:p.data,forward:false},now)) sent=true;
+      };
+      if (p.targets) {
+        for (const id of p.targets) forward(s.drones[id-1]);
+        if (sent) c.adaptive.forwardedGroups++;
+      } else {
+        for (const other of s.drones) forward(other);
       }
     }
 

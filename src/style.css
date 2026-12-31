@@ -930,3 +930,44 @@ button:disabled,select:disabled{cursor:default}
 @media(max-height:750px){
   .large #channelBar{display:none}
 }
+
+/* Radio energy is charged on packet delivery and transmission.
+   Give the adaptive decisions their own, separate readout. */
+#channelControls #radioPowerOption{grid-column:1/-1;display:flex;align-items:center;gap:8px;
+  min-height:30px;cursor:pointer;margin-bottom:0}
+#radioPower{margin:0;accent-color:var(--mint);width:17px;height:17px}
+#efficiencyBar{display:flex;align-items:center;justify-content:space-between;gap:5px 12px;
+  color:#c4d4e9;background:#0a182c;font-size:13px;padding:0 16px 9px;flex-wrap:wrap}
+#efficiencyBar>span{display:flex;align-items:center;gap:5px}
+#skipRate,#radioUsage,#radioMetric svg{color:var(--mint)}
+#radioMetric svg{width:16px;height:16px}
+#bridgePair{color:#9ed9ff}
+#bridgeMetric::before{content:"";height:9px;width:9px;border:2px dashed #8edaff;border-radius:50%}
+#skipTrack{background:#233851;border-radius:5px;overflow:hidden;margin-top:10px}
+#skipTrack i{display:block;height:7px;background:var(--mint)}
+#ledger #selectedPower{padding:9px 12px;color:#92f2d6;background:#54e6bb0d;border-left:3px solid var(--mint)}
+#ledger #powerDenied{color:#ffbd88}
+#ledger #energyByRobot>div{max-height:224px;overflow:auto;scroll-padding-top:38px;scrollbar-width:thin}
+#ledger #energyByRobot>div:focus-visible{outline:2px solid var(--yellow)}
+#ledger #energyByRobot th,#ledger #energyByRobot td{text-align:right;padding:7px 10px}
+#ledger #energyByRobot th:first-child{text-align:left;white-space:nowrap}
+#ledger #energyByRobot thead th{top:0}
+#ledger #energyByRobot .chosen th{color:var(--yellow)}
+#ledger #energyByRobot td:last-child{background:linear-gradient(to right,#4fe9bf20 var(--share),transparent var(--share));color:#a5f6db}
+@media(max-width:1150px){
+  #efficiencyBar{font-size:12px;padding-inline:11px}
+}
+@media(max-width:670px){
+  #efficiencyBar{display:grid;grid-template-columns:1fr auto}
+  #bridgeMetric{grid-column:1/-1;grid-row:2}
+  #radioMetric{grid-row:1;grid-column:2}
+  .large #efficiencyBar{display:none}
+}
+@media(max-width:470px){
+  #ledger #powerReport dl>div,#ledger #adaptiveReport dl>div{padding-inline:5px}
+  #ledger #powerReport dd,#ledger #adaptiveReport dd{font-size:13px}
+  #ledger #energyByRobot th,#ledger #energyByRobot td{padding-inline:4px}
+}
+@media(max-height:850px){
+  .large #efficiencyBar{display:none}
+}

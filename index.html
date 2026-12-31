@@ -8,6 +8,8 @@
   <link rel="icon" href="assets/HiveFlow.svg">
   <link rel="stylesheet" href="src/style.css">
   <script defer src="src/airspace.js"></script>
+  <script defer src="src/radio-energy.js"></script>
+  <script defer src="src/adaptive.js"></script>
   <script defer src="src/channel.js"></script>
   <script defer src="src/peers.js"></script>
   <script defer src="src/traffic.js"></script>
@@ -56,7 +58,7 @@
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v1.4.0</span>
+      <span class="version">v1.5.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -74,6 +76,7 @@
           <label for="drill"><svg aria-hidden="true"><use href="#i-transfer"/></svg>Arıza deneyi</label>
           <div class="select"><select id="drill" aria-describedby="drillHint" autocomplete="off">
             <option value="none">Standart plan</option>
+            <option value="economy">Akıllı aktarım</option>
             <option value="regroup">Bağlantı kurtarma</option>
             <option value="neighbors">Komşu koordinasyonu</option>
             <option value="silence">Sessiz kalkış</option>
@@ -144,6 +147,11 @@
           <span title="Alıcıya ulaşan tüm paketler">Alınan <b id="packetCount"></b></span>
           <span title="Rastgele kaybolan paketlerin gönderilenlere oranı">Kayıp <b id="lossRate"></b></span>
           <span id="relayKey" title="Plan yaparken bir başka robot aracılığıyla alınan mesajlar">Aktarımla <b id="viaCount"></b></span>
+        </section>
+        <section id="efficiencyBar" aria-label="Plan paylaşımı ve pil kullanımı" hidden>
+          <span id="skipMetric" title="Uyarlı kanalın atladığı doğrudan gönderimlerin oranı">Atlanan <b id="skipRate"></b></span>
+          <span id="bridgeMetric" title="En son aracı seçen robot ve seçtiği komşu">Son seçim <b id="bridgePair"></b></span>
+          <span id="radioMetric" title="Gönderim ve alım için harcanan toplam pil puanı"><svg aria-hidden="true"><use href="#i-charge"/></svg><span id="radioScope"></span> <b id="radioUsage"></b></span>
         </section>
         <section id="airBar" aria-label="Hava sahası" hidden>
           <strong id="airState" role="status"></strong>
@@ -331,8 +339,9 @@
               <option value="instant" selected>Anlık</option>
               <option value="direct">Doğrudan</option>
               <option value="relay">Aktarmalı</option>
+              <option value="adaptive">Uyarlı</option>
             </select><svg aria-hidden="true"><use href="#i-chevron"/></svg></div>
-            <span id="channelHint" class="sr-only">Doğrudan ve aktarmalı kanallarda gecikme ile paket kaybını ayarlayabilirsin.</span>
+            <span id="channelHint" class="sr-only">Anlık kanal dışında gecikme, paket kaybı ve pil maliyetini ayarlayabilirsin.</span>
           </div>
           <div id="channelControls" role="group" aria-label="Paket iletimi" hidden>
             <div>
@@ -362,6 +371,9 @@
               </select><svg aria-hidden="true"><use href="#i-chevron"/></svg></div>
               <span id="seedHint" class="sr-only">Aynı koşullarda aynı kayıpları üretmek için dizi numarasını koru.</span>
             </div>
+            <label id="radioPowerOption" title="Plan paketlerini göndermek ve almak robotun pilini tüketir">
+              <input type="checkbox" id="radioPower">Radyo pil maliyeti
+            </label>
           </div>
           <div id="operationControls" hidden>
             <div>
@@ -428,6 +440,37 @@
         <p id="networkSummary"></p>
         <p id="chargeSummary" hidden></p>
         <div id="operationReport" hidden>
+          <section id="adaptiveReport" aria-labelledby="adaptiveTitle" hidden>
+            <h3 id="adaptiveTitle">Akıllı aktarım</h3>
+            <div id="skipTrack" aria-hidden="true"><i></i></div>
+            <p id="skipSummary"></p>
+            <dl>
+              <div><dt>Aracı seçimi</dt><dd id="delegateCount"></dd></div>
+              <div><dt>Aracı değişimi</dt><dd id="delegateChanges"></dd></div>
+              <div><dt>Yeniden yayın</dt><dd id="forwardGroups"></dd></div>
+            </dl>
+            <p id="lastDelegate"></p>
+          </section>
+          <section id="powerReport" aria-labelledby="powerTitle" hidden>
+            <h3 id="powerTitle">Radyo tüketimi</h3>
+            <dl>
+              <div><dt>Gönderim</dt><dd id="txCost"></dd></div>
+              <div><dt>Alım</dt><dd id="rxCost"></dd></div>
+              <div><dt>Toplam puan</dt><dd id="radioTotal"></dd></div>
+            </dl>
+            <p id="powerSummary"></p>
+            <p id="powerDenied" hidden></p>
+            <p id="selectedPower" hidden></p>
+            <details id="energyByRobot">
+              <summary>Robotlara göre radyo tüketimi</summary>
+              <div tabindex="0" role="region" aria-label="Robotların gönderim ve alım sayıları ile radyo için harcanan pil puanları">
+                <table aria-label="Radyo tüketimine göre robotlar">
+                  <thead><tr><th scope="col">Robot</th><th scope="col">Gönderim</th><th scope="col">Alım</th><th scope="col">Pil puanı</th></tr></thead>
+                  <tbody id="radioRows"></tbody>
+                </table>
+              </div>
+            </details>
+          </section>
           <section id="peerReport" aria-labelledby="peerTitle" hidden>
             <h3 id="peerTitle">Komşu koordinasyonu</h3>
             <p id="peerSummary"></p>
@@ -463,7 +506,7 @@
             <p id="airSummary"></p>
             <dl>
               <div><dt>Toplam yol</dt><dd id="airDistance"></dd></div>
-              <div><dt>Pil tüketimi</dt><dd id="airEnergy"></dd></div>
+              <div><dt id="flightEnergyLabel">Pil tüketimi</dt><dd id="airEnergy"></dd></div>
               <div><dt>Saha ihlali</dt><dd id="airViolations"></dd></div>
             </dl>
             <p id="airStats"></p>
@@ -545,6 +588,7 @@
           <option value="rescue">Devir ve roller</option>
           <option id="peerFilter" value="peers" hidden>Komşu koordinasyonu</option>
           <option id="peerSafetyFilter" value="peerSafety" hidden>Kanal ve merkez</option>
+          <option id="delegateFilter" value="peerSwitch" hidden>Aracı değişimleri</option>
           <option id="relayFilter" value="peerRelay" hidden>Plan aktarımları</option>
           <option id="airFilter" value="air" hidden>Hava sahası</option>
           <option id="meshFilter" value="mesh" hidden>Kovan bağlantısı</option>
@@ -588,11 +632,17 @@
     <article>
       <h2 id="guideTitle">Kovan modeli nasıl çalışıyor?</h2>
       <p>HiveWing taşıyıcıları HivePod kapsüllerini yardım bölgelerine götürür. Bir kapsül ancak iniş süresi dolduğunda teslim edilmiş sayılır. Harita ve talepler kurgusaldır.</p>
+      <h3>Akıllı aktarım</h3>
+      <p><b>Arıza deneyi → Akıllı aktarım → Başlat</b> ile 36 robotun plan paylaşımını izle. Mavi halka son seçilen aracı robotu kısa süre gösterir. Haritadan bir robot seçtiğinde radyo tüketimi o robota ait olur. <b>Görevler → Akıllı aktarım</b> bölümünden son kararı, <b>Aracı değişimleri</b> filtresinden önceki seçimleri inceleyebilirsin.</p>
+      <p><b>Plan kanalı → Uyarlı</b> ile yeni planlar, yeni komşular ve kalkış sırası bekleyen robotlar öncelik alır. Değişmeyen bir plan normalde dörtten az komşu varsa 1 saniye, daha kalabalık bir grupta 1,5 saniye sonra yeniden gönderilir. <b>Atlanan</b> oranı olası doğrudan gönderimler içinde bilinçli olarak atlananların payıdır. Kayıp paketler ve pil nedeniyle engellenenler bu sayıya girmez.</p>
+      <p>Aracı seçilirken menzil dışındaki robotlara erişim, bekleyen robotlar ve kullanılabilir pil dikkate alınır. Grup kalabalıklaştıkça son bir saniyede az iş alan komşulara daha çok şans verilir. Bir aracı seçilse de ona yollanan paket kaybolabilir. <b>Yeniden yayın</b>, aracının en az bir robota ilettiği planları sayar.</p>
+      <p><b>Radyo pil maliyeti</b> açıkken plan kanalındaki gönderimler ve geçerli alımlar robotun pilinden düşer. Kaybolan paket de gönderim enerjisi tüketir. Her alıcı için maliyet 0,0002 + 0,0001 × (uzaklık / 120)² pil puanıdır. Bir paket almak 0,0001 puandır. Uçuş için gereken enerji ve pil rezervi korunur.</p>
+      <p>Bunlar simülasyon için seçilmiş katsayılardır. Komşu listelerini ve kalkış sırasını paylaşmanın maliyeti sıfır varsayılır. <b>Görevler → Radyo tüketimi</b> altında her robotun harcadığı puanları inceleyebilirsin. Tam dolu bir pil 100 puandır.</p>
       <h3>Bağlantı kurtarma</h3>
       <p><b>Arıza deneyi → Bağlantı kurtarma → Başlat</b> ile 36 robotun uçuşunu izle. 7–11. saniyelerde radyolar susar. 18–45. saniyelerde R1 kapanır. 20–60. saniyelerde kovanlar ayrı çalışır. Bu sırada robotlar yalnızca kendi gruplarında plan aktarabilir.</p>
       <p>Sarı çizgiler doğrudan bağlantıları, pembe kesikli oklar hâlâ kullanılabilen aktarmalı mesajları örnekler. Pembe halka aracı robotu işaretler. 18. saniyede <b>HF-006</b> robotunu seç. <b>Görevler</b> ekranında plan yapılırken hangi mesajın kaç milisaniyelik olduğunu incele. <b>Plan aktarımları</b> filtresi aracı robotlardan bilgi alan kararları gösterir.</p>
       <p><b>Plan kanalı</b> menüsünde <b>Anlık</b> seçimiyle komşular karar anında plan paylaşır. <b>Doğrudan</b> modunda plan paketleri gecikmeli ulaşır ve bazıları kaybolabilir. <b>Aktarmalı</b> modunda bir komşu paketi bir adım daha iletebilir. Her adımda gecikme ve kayıp olasılığı tekrar uygulanır.</p>
-      <p>Gecikmeli kanallarda yerdeki robotlar kalkış kararlarını en fazla 1,5 saniyelik bir dinleme süresine yayar. Uçuş planları değiştiğinde ve yarım saniyede bir paylaşılır. Robotlar 1,5 saniyeden eski mesajları kullanmaz. Aynı planın iki kopyası da geçerliyse doğrudan geleni seçerler.</p>
+      <p>Gecikmeli kanallarda yerdeki robotlar kalkış kararlarını en fazla 1,5 saniyelik bir dinleme süresine yayar. Doğrudan ve Aktarmalı seçimlerinde uçuş planları değiştiğinde ve yarım saniyede bir paylaşılır. Robotlar 1,5 saniyeden eski mesajları kullanmaz. Aynı planın iki kopyası da geçerliyse doğrudan geleni seçerler.</p>
       <p><b>Dizi</b> numarası rastgele kayıpları belirler. Aynı koşulları tekrarlamak için bu numarayı koru. Harita altındaki kayıp oranı deneyde gerçekleşen kaybı, <b>Aktarımla</b> sayacı ise planlamada kullanılan aracı robot mesajlarını gösterir.</p>
       <h3>Komşu koordinasyonu</h3>
       <p><b>Arıza deneyi → Komşu koordinasyonu → Başlat</b> ile üç irtifada plan paylaşımını izle. Sarı çizgiler doğrudan bağlantılardan bir örnek gösterir. Bir robotu işaretlediğinde veya seçtiğinde tüm güncel komşularını ve aynı irtifadaki menzilini görebilirsin. <b>Harita katmanları → Komşu bağlantıları</b> ile çizgileri gizleyebilirsin.</p>

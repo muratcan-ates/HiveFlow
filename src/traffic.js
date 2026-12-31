@@ -290,13 +290,16 @@
       d.itinerary = plan;
       d.path = path.slice(1);
       d.staged = plan.staged;
-      s.peers?.channel?.publish(d);
       if (detour) s.airspace.detours++;
       if (change) {
         s.airspace.rerouted++;
         log(s,'rerouted',{robotId:d.id,taskId:d.taskId,target:d.target,amount:geo.distance(path)+path.reduce((sum,p,i)=>i ? sum+Math.abs(height(p)-height(path[i-1])) : 0,0)});
       }
     }
+    // Power budgets and relay elections see the complete set of new
+    // reservations. Never advertise while a cohort is only half updated.
+    const radio=s.peers?.channel;
+    if (radio) for (const {d} of items) radio.publish(d);
   }
 
   function setRestriction(s,closed) {
