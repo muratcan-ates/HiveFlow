@@ -6,6 +6,23 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında hem tek düzlemde hem üç irtifa katmanında uçuşları gösteriyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 1.4 · Gecikme, paket kaybı ve aracı robotlar
+
+**Bir robot komşusunun planını duyamazsa başka bir robot iletebilir mi?** Yeni **Aktarmalı** kanalda gönderen, menzilindeki bir robotu aracı seçer. O robot da mesajı bir kez iletebilir. Karar anında geçerli bir doğrudan kopya varsa o kullanılır. Merkez, duyulmayan trafikle çakışan önerileri yeniden planlar.
+
+1. Tarayıcıda `index.html` dosyasını açıp **Arıza deneyi → Bağlantı kurtarma → Başlat** seç. 18–23. saniyelerde duraklat ve **HF-006** robotunu seç.
+2. **Görevler → Seçili robotun kullandığı mesajlar** altında HF-009 → HF-027 → HF-006 yolunu incele. Robot, R1 kapanırken 633 milisaniyelik bir mesajla karar aldı. **Plan aktarımları** filtresinde aynı mesajı alan HF-012 de görünür.
+3. 25. saniye civarında **HF-009** robotunu seç. Haritadaki pembe oklar hâlâ kullanılabilen aktarmalı mesajlardan örnekler gösterir. 20–60. saniyelerde üç kovan ayrı çalışır. Bu aralıkta mesajlar kendi gruplarında kalır.
+
+| 100 robot, 1.000 kapsül, bağlantı başına 300 ms ve %20 kayıp | Doğrudan | Aktarmalı |
+|---|---:|---:|
+| Operasyon sonu | 936,20 sn | 932,40 sn |
+| Merkezde yenilenen plan | 499 | 484 |
+| Gönderilen paket | 824.309 | 1.437.600 |
+| Uçuşta tüketilen pil puanı | 34.178,32 | 34.191,48 |
+
+Bu koşuda aktarım 3,80 saniye kazandırdı ve paket trafiğini %74,4 artırdı. Kısa koşularda daha geç bittiği örnekler de var. Gecikmeli kanallar isteğe bağlıdır. Önceki merkezi ve anlık modlar korunur. [26 koşunun sonuçları, sayaçlar ve sınırlar](docs/plan-aktarimi.md)
+
 ## 1.3 · Komşularla uçuş koordinasyonu
 
 **Aynı bölgeye giden robotlar hangi irtifada buluşur?** Yakındaki robotlar planlarını doğrudan paylaşabilir. Her robot, duyduğu planlara bakarak kalkış zamanını ve irtifasını seçer. Merkez, duyulmayan trafikle çakışan önerileri yeniden planlar. Varsayılan uçuş planı hâlâ merkezidir.
@@ -253,6 +270,7 @@ HTML, CSS ve JavaScript ile çalışır. Test ve derleme için Node.js 20 veya �
 
 ```sh
 node --test
+node scripts/channel-sweep.js
 node scripts/peer-sweep.js
 node scripts/altitude-sweep.js
 node scripts/airspace-sweep.js
@@ -273,6 +291,7 @@ node scripts/build.js
 ```
 
 - Testler görev paylaşımını, yoğunluk ölçümünü, fren sonrası toparlanmayı ve teslimatları kontrol eder. 48 referans koşusunda iki adım arasındaki en küçük mesafe bağımsız olarak da hesaplanır.
+- Plan aktarımı taraması iki filo boyutunda doğrudan ve aktarmalı kanalları karşılaştırır. Gönderimlerin toplamını, karar mesajlarını, teslimatları, dönüşleri ve uçuş aralığını denetler.
 - Komşu koordinasyonu taraması, iki filo ve iki irtifa kuralında merkezi planı üç radyo menziliyle karşılaştırır. 16 koşuda 8.800 teslimat doğrulandı. Her koşuda mesajlar, irtifa değişimleri ve merkezde yenilenen planlar olay kayıtlarıyla karşılaştırılır.
 - İrtifa taraması sabit 16 birimi, üç katmanı ve akıllı seçimi iki filo ve iki R1 takvimiyle karşılaştırır. 12 koşuda 6.600 teslimat tamamlandı. Temas veya saha ihlali kaydedilmedi.
 - Hava sahası taramasında iki filo ve dört koşul karşılaştırılır. Sekiz koşuda 4.400 farklı teslimat kaydı doğrulandı. Simülatör temas veya engel ihlali kaydetmedi.

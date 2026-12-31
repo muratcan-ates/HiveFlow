@@ -60,6 +60,10 @@
   }
 
   const supportsPeers = altitude => altitude === 'layers' || altitude === 'adaptive';
+  const usesRelay = () => s.peers?.channel?.mode === 'relay';
+  const packetFormat = new Intl.NumberFormat('tr-TR');
+  const packetCount = n => packetFormat.format(n);
+  const lossRate = c => c.sent ? '%' + (100*c.dropped/c.sent).toFixed(1).replace('.',',') : '—';
 
   function settings() {
     const mode = document.querySelector('[data-response][aria-pressed=true]').dataset.response;
@@ -83,7 +87,15 @@
       options.environment = $('environment').value;
       options.altitude = options.environment === 'off' ? 'off' : $('altitude').value;
       options.coordination = supportsPeers(options.altitude) ? $('coordination').value : 'central';
-      if (options.coordination === 'local') options.peerRange = Number($('peerRange').value);
+      if (options.coordination === 'local') {
+        options.peerRange = Number($('peerRange').value);
+        options.channel = $('channel').value;
+        if (options.channel !== 'instant') {
+          options.delayMs = Number($('delayMs').value);
+          options.loss = Number($('loss').value);
+          options.seed = Number($('seed').value);
+        }
+      }
       options.drill = $('drill').value;
     }
     return options;
@@ -106,6 +118,10 @@
     $('altitude').value = plan.altitude ?? 'off';
     $('coordination').value = plan.coordination ?? 'central';
     $('peerRange').value = plan.peerRange ?? 120;
+    $('channel').value = plan.channel ?? 'instant';
+    $('delayMs').value = plan.delayMs ?? 300;
+    $('loss').value = plan.loss ?? 20;
+    $('seed').value = plan.seed ?? 42;
     $('autoFail').checked = plan.autoFail;
     $('autoBlackout').checked = plan.autoOutage;
     $('autoSurge').checked = plan.autoSurge;
@@ -119,12 +135,13 @@
     } else {
       // Keep the original controls when switching directly between drills.
       previousPlan ??= settings();
-      const local = drill === 'neighbors' || drill === 'silence';
+      const local = ['neighbors','silence','regroup'].includes(drill);
       applyPlan(local || ['hub','partition','weather','altitude'].includes(drill) ? {
         count:36, mode:'density', policy:'fairDance', power:'mixed', target:100, ports:12,
         environment:local || drill === 'weather' || drill === 'altitude' ? 'wind' : 'off',
         altitude:local || drill === 'altitude' ? 'layers' : 'off',
         coordination:local ? 'local' : 'central',
+        channel:drill === 'regroup' ? 'relay' : 'instant', seed:drill === 'regroup' ? 4 : 42,
         hiveMode:'smart', autoFail:drill === 'partition', autoOutage:true, autoSurge:true,
       } : { count:12, mode:'density', policy:'dance', power:'full', target:100, ports:12, hiveMode:'single',
         autoFail:drill === 'handover', autoOutage:false, autoSurge:false });
@@ -222,6 +239,10 @@
         e.oldLevel + ' → ' + e.level + ' br · ' + e.amount + ' plan mesajı'];
       case 'peerFallback': return [unit(e.robotId) + ' için merkez planı yeniledi',
         unit(e.from) + ' ile çakışma öngörüldü · Seyir ' + e.level + ' br'];
+      case 'peerRelay': return [unit(e.robotId) + ' aktarımla ' + e.amount + ' plan mesajı aldı',
+        unit(e.from) + ' → ' + unit(e.via) + ' → ' + unit(e.robotId) +
+        (e.direct ? ' · ' + e.direct + ' doğrudan mesaj' : ' · Doğrudan mesaj yok') +
+        (e.isolated ? ' · Kovanlar ayrı' : '')];
       case 'zoneClosed':
       case 'zoneOpened': return [e.type === 'zoneClosed' ? 'R1 uçuşa kapatıldı' : 'R1 uçuşa açıldı',
         e.amount ? e.amount + ' rota yeniden planlandı' : 'Mevcut rotalar korundu'];
@@ -353,8 +374,9 @@
   }
 
   const endTimeLabel = () => s.hubs ? 'Operasyon sonu' : 'Kovan hazır';
-  const meshActive = () => s.mesh && (s.mesh.epoch > 0 || s.drill === 'partition');
-  const scheduledMerge = () => s.drill === 'partition' && s.time < 150;
+  const mergeTime = () => s.drill === 'partition' ? 150 : s.drill === 'regroup' ? 60 : 0;
+  const meshActive = () => s.mesh && (s.mesh.epoch > 0 || mergeTime() > 0);
+  const scheduledMerge = () => s.time < mergeTime();
 
   function operationState() {
     let returning = 0, loading = 0;
@@ -380,13 +402,15 @@
       if (s.mesh.awaiting && !scheduledMerge()) {
         return ['Bağlantı bekleniyor','Kayıtları eşitlemek için Yeniden bağla düğmesine bas.'];
       }
-      return ['Kovanlar yerel çalışıyor',s.mesh.localAssigned + ' yerel atama · ' +
-        (scheduledMerge() ? 'Eşitleme 150. sn’de.' : 'Görevler ekranında kayıtları karşılaştır.')];
+      const detail = s.peers?.channel ? s.peers.channel.isolated + ' planda yerel bilgi' :
+        s.mesh.localAssigned + ' yerel atama';
+      return ['Kovanlar yerel çalışıyor',detail + ' · ' +
+        (scheduledMerge() ? 'Eşitleme ' + mergeTime() + '. sn’de.' : 'Görevler ekranında kayıtları karşılaştır.')];
     }
     if (s.drill === 'partition' && s.time < 12 && !s.finished) {
       return ['Kovanlar arası kesinti planlandı','12–150. sn arasında yerel çalışma.'];
     }
-    if (s.mesh?.merges && (s.drill === 'partition' || s.finished)) {
+    if (s.mesh?.merges && (s.drill === 'partition' || (s.finished && !s.peers?.channel))) {
       return ['Kayıtlar eşitlendi',s.mesh.merged + ' görev güncellendi · ' + s.mesh.localDelivered + ' yerel teslim'];
     }
     if (s.drill === 'hub' && s.time < 15 && !s.finished && s.hubs[1].online) {
@@ -397,6 +421,9 @@
       const silence = s.drill === 'silence' && s.time < 19;
       if (!s.peers.enabled) return ['Plan paylaşımı durdu',silence ?
         'Kovan radyosu açık. Paylaşım 19. sn’de başlar.' : 'Kovan radyosu açık. Önceki planlar sürüyor.'];
+      if (s.drill === 'regroup' && s.time < 20) return [
+        s.airspace.closed ? 'R1 uçuşa kapalı' : 'Pembe oklar plan aktarımını gösterir',
+        '18. sn’de HF-006’yı seç ve mesaj yolunu izle.'];
       if (silence && s.time < 16) return ['Sessiz kalkış','16–19. sn arasında komşular plan paylaşmayacak.'];
       if (!s.time) return ['Komşu ağı · ' + s.peers.range + ' br','Bağlantılarını görmek için uçuşta bir robot seç.'];
     }
@@ -448,6 +475,12 @@
     }
     if (s.peers) {
       const p = s.peers;
+      if (p.channel) {
+        const c = p.channel;
+        const status = s.finished ? 'Operasyon tamamlandı' : s.mesh?.merges ? 'Kayıtlar eşitlendi' : 'Plan paketleri';
+        return [status,usesRelay() ? c.recovered + ' planda bilgi yalnızca aktarımla ulaştı.' :
+          packetCount(c.received) + ' paket alındı · ' + packetCount(c.usedDirect) + ' mesaj kullanıldı'];
+      }
       return [s.finished ? 'Operasyon tamamlandı' : 'Komşu ağı · ' + p.range + ' br',
         p.messages + ' plan mesajı · ' + p.aligned + ' irtifa uyumu · ' + p.switches + ' irtifa değişimi'];
     }
@@ -525,9 +558,11 @@
 
   function describeMap() {
     const angle = s.airspace?.altitude && layers.tilt.checked ? 'eğik' : 'üstten';
+    const showPeers = s.peers?.enabled && !s.net.blackout && layers.peers.checked;
     $('map').setAttribute('aria-label','Kovandan A, B ve C bölgelerine uçan robotların ' + angle +
       ' temsili görünümü. Anlık veriler haritanın altında ve görev panelinde.' +
-      (s.peers?.enabled && !s.net.blackout && layers.peers.checked ? ' Sarı çizgiler doğrudan bağlantıları örnekler. Bütün komşularını görmek için bir robot seç.' : ''));
+      (showPeers ? ' Sarı çizgiler doğrudan bağlantıları örnekler. Bütün komşularını görmek için bir robot seç.' : '') +
+      (showPeers && usesRelay() ? ' Pembe kesikli oklar plan aktarımlarını, pembe halka aracı robotu gösterir.' : ''));
   }
 
   function setupAltitude() {
@@ -536,7 +571,13 @@
     $('altitudeChoice').hidden = !s.airspace;
     $('coordinationChoice').hidden = !supportsPeers(s.airspace?.altitude);
     theatre.classList.toggle('local',Boolean(s.peers));
-    for (const id of ['peerChoice','peerBar','peerFilter','peerSafetyFilter','peerReport','rangeChoice']) $(id).hidden = !s.peers;
+    for (const id of ['peerChoice','peerBar','peerFilter','peerSafetyFilter','peerReport','rangeChoice','channelChoice']) $(id).hidden = !s.peers;
+    for (const id of ['channelControls','channelBar','channelReport']) $(id).hidden = !s.peers?.channel;
+    for (const id of ['relayKey','relayFilter','relayUse']) $(id).hidden = !usesRelay();
+    text('relayUse','');
+    $('packetPaths').hidden = true;
+    $('pathList').replaceChildren();
+    if (s.peers?.channel) text('channelMode',$('channel').selectedOptions[0].textContent + ' · ' + s.peers.channel.delayMs + ' ms');
     for (const id of ['tiltChoice','altimeter','altitudeReport']) $(id).hidden = !enabled;
     text('dimensions',enabled ? '3B' : '2B');
     text('densityLabel',enabled ? 'İrtifa renkleri' : 'Komşu yoğunluğu');
@@ -573,6 +614,18 @@
     return ids;
   }
 
+  function decisionHint(d,choice) {
+    if (!d) return '';
+    if (!choice) return d.listenUntil != null ? 'Kalkış için komşuları dinliyor' : 'Etkin uçuş planı yok';
+    const via = choice.packets?.filter(m => m.via != null).length;
+    if (via && choice.ids.length === 1) {
+      const m = choice.packets[0];
+      return peerModes[choice.mode] + ' · ' + unit(m.from) + ' → ' + unit(m.via) + ' → ' + unit(m.to);
+    }
+    return peerModes[choice.mode] + ' · ' + choice.ids.length + ' plan mesajı' +
+      (via ? ' · ' + via + ' aktarımla' : choice.preferred ? ' · Öneri ' + choice.preferred + ' br' : '');
+  }
+
   function refreshPeers() {
     const p = s.peers;
     const d = s.drones[selectedId-1];
@@ -592,8 +645,47 @@
     text('peerCoordinated',p.coordinated);
     text('peerSolo',p.solo);
     text('peerFallbacks',p.fallbacks);
-    text('peerDecision',choice ? peerModes[choice.mode] + ' · ' + choice.ids.length + ' plan mesajı' +
-      (choice.preferred ? ' · Öneri ' + choice.preferred + ' br' : '') : d ? 'Etkin uçuş planı yok' : '');
+    text('peerDecision',decisionHint(d,choice));
+    if (p.channel) {
+      const c = p.channel;
+      text('inTransit',packetCount(c.pending));
+      text('packetCount',packetCount(c.received));
+      text('lossRate',lossRate(c));
+      text('viaCount',packetCount(c.usedRelay));
+    }
+  }
+
+  // The channel counts individual transmissions. Plans use only the latest
+  // eligible copy from each sender, so one decision can use far fewer messages.
+  function channelReport(c,packets) {
+    text('channelTitle','Plan kanalı · ' + $('channel').selectedOptions[0].textContent);
+    text('channelSummary',c.delayMs + ' ms/adım · %' + c.loss + ' kayıp olasılığı · Dizi ' + c.seed +
+      ' · ' + packetCount(c.sent) + ' paket gönderildi');
+    const counts = [c.received,c.dropped,c.rejected,c.pending];
+    ['received','dropped','rejected','queuedPackets'].forEach((id,i) => {
+      text(id,packetCount(counts[i]));
+      $('packetChart').children[i].style.flexGrow = counts[i];
+    });
+    text('channelTraffic',(c.sent ? 'Gerçekleşen kayıp ' + lossRate(c) + '. ' : '') +
+      'Geçersiz paketler, bağlantı veya plan değiştiğinde kullanılamayan iletimlerdir.');
+    text('channelUse','Kararlarda kullanılan mesajlar · ' + packetCount(c.usedDirect) + ' doğrudan' +
+      (usesRelay() ? ' · ' + packetCount(c.usedRelay) + ' aktarımla' : '') +
+      (s.peers.messages ? ' · En eski mesaj ' + c.maxAgeMs + ' ms' : '') +
+      (s.mesh?.epoch ? '. Kovanlar ayrıyken ' + c.isolated + ' planda yerel mesaj kullanıldı.' : ''));
+    if (usesRelay()) text('relayUse','Aracı robotlar ' + packetCount(c.forwarded) + ' paket gönderdi. ' +
+      c.recovered + ' planda bilgi yalnızca aktarımla ulaştı. Bu sayıya merkezde yenilenen planlar da dahildir.');
+    if (!packets?.length) {
+      $('pathList').replaceChildren();
+      return;
+    }
+    $('packetPaths').hidden = false;
+    $('pathList').replaceChildren(...packets.map(m => {
+      const li = document.createElement('li');
+      li.textContent = unit(m.from) + (m.via != null ? ' → ' + unit(m.via) : '') + ' → ' + unit(m.to) +
+        ' · ' + m.ageMs + ' ms';
+      li.classList.toggle('relayed',m.via != null);
+      return li;
+    }));
   }
 
   function peerReport() {
@@ -609,14 +701,17 @@
       ' kez kontrol edildi. Tekrar denenen adaylar da sayılır.' +
       (p.fallbacks ? ' Yenilenen planları Kanal ve merkez filtresinde inceleyebilirsin.' : ''));
     const d = s.drones[selectedId-1];
+    const choice = d?.itinerary?.peer;
+    $('packetPaths').open = false;
+    $('packetPaths').hidden = true;
+    if (p.channel) channelReport(p.channel,choice?.packets);
     $('peerSelection').hidden = !d;
     if (!d) return text('peerSelection','');
-    const choice = d.itinerary?.peer;
     const names = ids => ids.length ? ids.map(unit).join(', ') : 'yok';
     text('peerSelection',unit(d.id) + ' · Şimdiki komşular ' + names(directPeers(d.id)) + '. ' +
       (choice ? peerModes[choice.mode] + ' · Plan sırasında mesaj alınanlar ' + names(choice.ids) + '. ' +
         (choice.preferred ? 'Öneri ' + choice.preferred + ' br · ' : '') + 'Seyir ' + d.itinerary.level + ' br.' :
-        'Etkin uçuş planı yok.'));
+        decisionHint(d,choice) + '.'));
   }
 
   function refreshAirspace() {
@@ -863,6 +958,9 @@
     'dikey_ucus_puan','bina_ustu_gecis','seyir_16_plan','seyir_32_plan','seyir_48_plan'];
   const peerColumns = ['ucus_koordinasyonu','komsu_menzili_br','komsu_kanali_acik','anlik_komsu_bagi','ucus_plani','plan_mesaji',
     'komsuyla_plan','tek_basina_plan','merkezde_yenilenen_plan','irtifa_uyumu','irtifa_degisim','yerel_kontrol','merkez_kontrol'];
+  const channelColumns = ['plan_kanali','gecikme_ms','kayip_olasiligi_yuzde','kayip_dizisi',
+    'gonderilen_paket','alinan_paket','kayip_paket','gecersiz_paket','yoldaki_paket','aktarilan_paket',
+    'dogrudan_mesaj','aktarimla_mesaj','yalniz_aktarimla_plan','kesintide_mesajli_plan','en_eski_mesaj_ms'];
   function sampleRow() {
     const { time, stats, zones, scenario, mode } = s;
     const { flying, dropping, mean, held } = survey();
@@ -933,6 +1031,9 @@
       const p = s.peers;
       row.push('local',p.range,p.enabled ? 'evet' : 'hayır',p.links.length,p.plans,p.messages,p.coordinated,p.solo,p.fallbacks,
         p.aligned,p.switches,p.localChecks,p.remoteChecks);
+      const c = p.channel;
+      if (c) row.push(c.mode,c.delayMs,c.loss,c.seed,c.sent,c.received,c.dropped,c.rejected,c.pending,c.forwarded,
+        c.usedDirect,c.usedRelay,c.recovered,c.isolated,c.maxAgeMs);
     }
     if (s.mesh) {
       const m = s.mesh;
@@ -1166,7 +1267,8 @@
     if (!supportsPeers($('altitude').value)) $('coordination').value = 'central';
     editPlan();
   });
-  for (const id of ['autoFail','autoBlackout','battery','target','ports','hiveMode','coordination','peerRange','policy','autoSurge']) {
+  for (const id of ['autoFail','autoBlackout','battery','target','ports','hiveMode','coordination','peerRange',
+    'channel','delayMs','loss','seed','policy','autoSurge']) {
     $(id).addEventListener('change',editPlan);
   }
   for (const button of $$('[data-need]')) button.addEventListener('click', () => {
@@ -1495,7 +1597,7 @@
   const hubChanges = new Set(['hubDown','hubUp','hubRejected','reassigned','diverted']);
   const meshEvents = new Set(['split','merged','localWave','localReport','syncWait']);
   const peerSafety = new Set(['peerFallback','peerPaused','peerResumed']);
-  const peerEvents = new Set([...peerSafety,'peerRound','peerChoice']);
+  const peerEvents = new Set([...peerSafety,'peerRound','peerChoice','peerRelay']);
   const airEvents = new Set(['zoneClosed','zoneOpened','zoneRejected','hubRejected','rerouted','overflight','wind']);
   const hubEvents = new Set([...hubChanges,'returnPlan','returning','home','waiting','charging','chargeResumed','charged','loading']);
   const rescueEvents = new Set(['failed','skippedFailure','pending','handover','pickup','recovered',
@@ -1508,7 +1610,8 @@
     $('newer').disabled = !offset;
     $('older').disabled = end === eventRows.length;
     text('eventRange',end ? (offset+1) + '–' + end + ' / ' + eventRows.length : '0');
-    text('emptyLog',s.operation ? 'Bu grupta henüz olay yok.' :
+    text('emptyLog',s.operation && $('eventGroup').value === 'peerRelay' ?
+      'Henüz bir plan için aktarılan mesaj kullanılmadı.' : s.operation ? 'Bu grupta henüz olay yok.' :
       s.discovery ? 'Keşif robotları ihtiyaçları tespit ettiğinde ilk raporlar burada görünecek.' :
       s.charging ? 'Henüz kayıt yok. Bir robot seçip pil kaybını veya kovana dönüşü deneyebilirsin.' :
       'Henüz arıza yok. Haritadan bir robot seçip devre dışı bırakabilirsin.');
@@ -1537,6 +1640,7 @@
       if (!s.operation || group === 'all') return true;
       if (group === 'peers') return peerEvents.has(e.type);
       if (group === 'peerSafety') return peerSafety.has(e.type);
+      if (group === 'peerRelay') return e.type === 'peerRelay';
       if (group === 'air') return airEvents.has(e.type) || (e.type === 'stranded' && e.reason === 'noRoute');
       if (group === 'mesh') return meshEvents.has(e.type);
       if (group === 'switches') return hubChanges.has(e.type);
@@ -1583,7 +1687,8 @@
     text('ledgerStats',clock(s.time) + ' · ' + s.stats.delivered + '/' + (objective() || '—') +
       ' teslim · ' + s.stats.handovers + ' ' + action +
       (s.discovery ? '' : ' · İlk dağıtımda ' + initialBids + ' teklif'));
-    $('eventGroup').value = s.peers ? 'peers' : s.airspace ? 'air' : meshActive() ? 'mesh' : s.drill === 'hub' ? 'switches' :
+    $('eventGroup').value = usesRelay() && s.peers.channel.usedRelay ? 'peerRelay' :
+      s.peers ? 'peers' : s.airspace ? 'air' : meshActive() ? 'mesh' : s.drill === 'hub' ? 'switches' :
       s.operation && s.drill !== 'none' ? 'rescue' : 'mission';
     filterHistory();
     taskRows = s.tasks.slice().sort((a,b) => (b.status === 'open') - (a.status === 'open') ||
@@ -1689,6 +1794,7 @@
       (s.airspace ? ';' + airColumns.join(';') : '') +
       (s.airspace?.altitude ? ';' + altitudeColumns.join(';') : '') +
       (s.peers ? ';' + peerColumns.join(';') : '') +
+      (s.peers?.channel ? ';' + channelColumns.join(';') : '') +
       (meshActive() ? ';' + meshColumns.join(';') : '');
     const lines = samples.slice();
     if (lines.at(-1)[3] !== decimal(s.time)) lines.push(sampleRow());
@@ -1700,8 +1806,10 @@
       (s.airspace ? '-' + s.airspace.mode : '') +
       (s.airspace?.altitude ? '-' + s.airspace.altitude : '') +
       (s.peers ? '-local' : '') +
+      (s.peers?.channel ? '-' + [s.peers.channel.mode,s.peers.channel.delayMs + 'ms',
+        s.peers.channel.loss + 'pct',s.peers.channel.seed].join('-') : '') +
       (s.hubs ? '-' + s.hiveMode : '') + (s.operation && s.drill !== 'none' ? '-' + s.drill : '') +
-      (meshActive() && s.drill !== 'partition' ? '-partition' : '') + '.csv';
+      (meshActive() && !mergeTime() ? '-partition' : '') + '.csv';
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href),2000);
   });

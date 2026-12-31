@@ -595,6 +595,55 @@ function flightMap(canvas, controls) {
   const atDock = d => d.state === 'charging' || d.state === 'waiting' ||
     (d.state === 'done' && d.readyAfterCharge);
 
+  // The channel exposes recent deliveries whose two links still work.
+  // Trace the actual relay, even when the endpoints are now in range.
+  function drawPeerRelays(s,selected) {
+    const color = '#ff8cc7', id = selected?.id;
+    const paths = [], drawn = [];
+    const space = mobile ? 52 : 40;
+    for (const {from,via,to,ageMs} of s.peers.channel.routes) {
+      if (id && from!==id && via!==id && to!==id) continue;
+      const a = project(s.drones[from-1]), b = project(s.drones[via-1]), c = project(s.drones[to-1]);
+      // Prefer received plans in the detail view. In a group of messages
+      // from the same instant, favor two clearly visible segments.
+      const role = !id || to===id ? 0 : via===id ? 1 : 2;
+      const span = Math.min(Math.hypot(b.x-a.x,b.y-a.y),Math.hypot(c.x-b.x,c.y-b.y),Math.hypot(c.x-a.x,c.y-a.y));
+      const rank = role*2 + Number(span<space);
+      paths.push({via,ageMs,rank,span,a,b,c});
+    }
+    paths.sort((a,b)=>a.rank-b.rank || a.ageMs-b.ageMs || b.span-a.span);
+    const width = mobile ? 4.5 : 3;
+    ctx.lineJoin = 'round';
+    for (const {via,a,b,c} of paths) {
+      // Keep the examples separated in screen space in a dense fleet.
+      if ([a,b,c].some(p=>drawn.some(q=>Math.hypot(p.x-q.x,p.y-q.y)<space))) continue;
+      drawn.push(a,b,c);
+      ctx.setLineDash(mobile ? [8,10] : [6,7]);
+      line([a,b,c],dark,width+3);
+      line([a,b,c],color,width);
+      ctx.setLineDash([]);
+      for (const [p,q] of [[a,b],[b,c]]) {
+        const dx = q.x-p.x, dy = q.y-p.y;
+        if (Math.hypot(dx,dy)<space) continue;
+        ctx.save();
+        ctx.translate(p.x+.56*dx,p.y+.56*dy);
+        ctx.rotate(Math.atan2(dy,dx));
+        if (mobile) ctx.scale(1.35,1.35);
+        ctx.strokeStyle = dark;
+        ctx.lineWidth = 6;
+        ctx.stroke(beam);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 3;
+        ctx.stroke(beam);
+        ctx.restore();
+      }
+      const radius = s.drones[via-1].state==='scouting' ? (mobile ? 29 : 24) : id || s.drones.length<=50 ? 16 : 12;
+      disk(b.x,b.y,radius,null,dark,width+3);
+      disk(b.x,b.y,radius,null,color,width);
+      if (id || drawn.length>=(mobile ? 6 : 9)) break;
+    }
+  }
+
   // These are live, direct contacts. A saved flight plan can include a
   // different set of peers, and the station relay tree is a separate layer.
   function drawPeers(s,selectedId) {
@@ -656,6 +705,7 @@ function flightMap(canvas, controls) {
         ctx.stroke();
       }
     }
+    if (s.peers.channel?.mode==='relay' && !s.net.blackout) drawPeerRelays(s,selected);
     ctx.restore();
   }
 

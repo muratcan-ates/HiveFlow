@@ -187,7 +187,7 @@
   }
 
   // The local selector receives only the receiver's options, the common
-  // flight rules and the one-hop messages. The veto runs AFTER selection.
+  // flight rules and received messages. The veto runs AFTER selection.
   function negotiate(s,item,entries,now) {
     const {inbox,hidden}=peers.exchange(s,item.d,entries);
     const rules={airspace:s.airspace,mode:s.mode,net:{reserve:s.net.reserve},
@@ -203,6 +203,7 @@
     const proposal=peers.propose(item.d,inbox,select,p=>score(rules,p));
     if (typeof proposal==='string') return proposal;
     const {plan,peer,chosen}=proposal;
+    if (s.peers.channel) peer.packets=inbox.map(m=>m.packet);
     const gap2=separation(s);
     const blocker=hidden.find(e=>{
       central.checks++;
@@ -226,6 +227,7 @@
   }
 
   function forget(d) {
+    if (d.listenUntil!=null) delete d.listenUntil;
     d.pendingDeparture = false;
     d.path = null;
     d.staged = false;
@@ -248,7 +250,7 @@
         if (old) keep(d,old);
         continue;
       }
-      if (!moving(d)) continue;
+      if (!moving(d) || d.listenUntil>now) continue;
       const goal = target(s,d);
       const current = old && old.phase===d.state && old.goal===goal && old.leg===d.leg;
       if (current && !change) { keep(d,old); continue; }
@@ -288,6 +290,7 @@
       d.itinerary = plan;
       d.path = path.slice(1);
       d.staged = plan.staged;
+      s.peers?.channel?.publish(d);
       if (detour) s.airspace.detours++;
       if (change) {
         s.airspace.rerouted++;
@@ -324,6 +327,32 @@
     log(s,'stranded',{reason:s.endReason});
   }
 
+  // Same-tick cohort members cannot hear each other through a delayed
+  // channel. Spread only new ground decisions over sixteen 100 ms slots.
+  // A staged robot remains on its pad with the pod until physical departure.
+  function listen(s) {
+    const group=[], now=clock(s);
+    for (const d of s.drones) {
+      if (d.listenUntil!=null) {
+        if (!moving(d)) forget(d);
+        else if (now>=d.listenUntil) delete d.listenUntil;
+        continue;
+      }
+      if (height(d)) continue;
+      if (d.state==='returning' && d.itinerary?.phase!=='returning') {
+        if (d.itinerary) forget(d);
+        group.push(d);
+      } else if (d.state==='flight' && d.pendingDeparture && !d.itinerary) group.push(d);
+    }
+    for (let i=1;i<group.length;i++) {
+      const wait=3*Math.round(15*i/(group.length-1));
+      if (wait) {
+        group[i].listenUntil=now+wait;
+        group[i].staged=true;
+      }
+    }
+  }
+
   function prepare(s) {
     if (s.finished) return;
     const air = s.airspace;
@@ -332,12 +361,14 @@
       air.wind = next;
       log(s,'wind',point(next));
     }
+    if (s.peers?.channel) listen(s);
     let dirty = false;
     for (const d of s.drones) {
       if (!moving(d)) {
         if (d.itinerary && d.state!=='drop') forget(d);
         continue;
       }
+      if (d.listenUntil!=null) continue;
       const p = d.itinerary;
       if (!p || p.goal!==target(s,d) || p.phase!==d.state || p.leg!==d.leg) dirty = true;
     }

@@ -8,6 +8,7 @@
   <link rel="icon" href="assets/HiveFlow.svg">
   <link rel="stylesheet" href="src/style.css">
   <script defer src="src/airspace.js"></script>
+  <script defer src="src/channel.js"></script>
   <script defer src="src/peers.js"></script>
   <script defer src="src/traffic.js"></script>
   <script defer src="src/auction.js"></script>
@@ -55,7 +56,7 @@
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v1.3.0</span>
+      <span class="version">v1.4.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -73,6 +74,7 @@
           <label for="drill"><svg aria-hidden="true"><use href="#i-transfer"/></svg>Arıza deneyi</label>
           <div class="select"><select id="drill" aria-describedby="drillHint" autocomplete="off">
             <option value="none">Standart plan</option>
+            <option value="regroup">Bağlantı kurtarma</option>
             <option value="neighbors">Komşu koordinasyonu</option>
             <option value="silence">Sessiz kalkış</option>
             <option value="altitude">3B formasyon</option>
@@ -135,6 +137,13 @@
           </div>
           <span id="peerDecision" hidden></span>
           <button id="peerRadio" title="Sadece komşularla uçuş planı paylaşımını değiştir">Paylaşımı durdur</button>
+        </section>
+        <section id="channelBar" aria-label="Uçuş planı paketleri" hidden>
+          <strong><svg aria-hidden="true"><use href="#i-radio"/></svg><span id="channelMode"></span></strong>
+          <span>Yolda <b id="inTransit"></b></span>
+          <span title="Alıcıya ulaşan tüm paketler">Alınan <b id="packetCount"></b></span>
+          <span title="Rastgele kaybolan paketlerin gönderilenlere oranı">Kayıp <b id="lossRate"></b></span>
+          <span id="relayKey" title="Plan yaparken bir başka robot aracılığıyla alınan mesajlar">Aktarımla <b id="viaCount"></b></span>
         </section>
         <section id="airBar" aria-label="Hava sahası" hidden>
           <strong id="airState" role="status"></strong>
@@ -316,6 +325,44 @@
               <option value="240">240 br</option>
             </select><svg><use href="#i-chevron"/></svg></div>
           </div>
+          <div id="channelChoice" class="policyRow" hidden>
+            <label for="channel">Plan kanalı</label>
+            <div class="select"><select id="channel" aria-describedby="channelHint">
+              <option value="instant" selected>Anlık</option>
+              <option value="direct">Doğrudan</option>
+              <option value="relay">Aktarmalı</option>
+            </select><svg aria-hidden="true"><use href="#i-chevron"/></svg></div>
+            <span id="channelHint" class="sr-only">Doğrudan ve aktarmalı kanallarda gecikme ile paket kaybını ayarlayabilirsin.</span>
+          </div>
+          <div id="channelControls" role="group" aria-label="Paket iletimi" hidden>
+            <div>
+              <label for="delayMs" title="Her iletim adımındaki bekleme">Gecikme</label>
+              <div class="select"><select id="delayMs" aria-label="Her adımda gecikme">
+                <option value="100">100 ms</option>
+                <option value="300" selected>300 ms</option>
+                <option value="600">600 ms</option>
+              </select><svg aria-hidden="true"><use href="#i-chevron"/></svg></div>
+            </div>
+            <div>
+              <label for="loss" title="Paket başına rastgele kayıp olasılığı">Kayıp</label>
+              <div class="select"><select id="loss" aria-label="Paket kaybı olasılığı">
+                <option value="0">%0</option>
+                <option value="20" selected>%20</option>
+                <option value="50">%50</option>
+                <option value="100">%100</option>
+              </select><svg aria-hidden="true"><use href="#i-chevron"/></svg></div>
+            </div>
+            <div>
+              <label for="seed" title="Aynı koşullarda aynı kayıpları üretmek için dizi numarasını koru">Dizi</label>
+              <div class="select"><select id="seed" aria-describedby="seedHint">
+                <option selected>42</option>
+                <option>4</option>
+                <option>7</option>
+                <option>91</option>
+              </select><svg aria-hidden="true"><use href="#i-chevron"/></svg></div>
+              <span id="seedHint" class="sr-only">Aynı koşullarda aynı kayıpları üretmek için dizi numarasını koru.</span>
+            </div>
+          </div>
           <div id="operationControls" hidden>
             <div>
               <label for="target">Kapsül hedefi</label>
@@ -392,6 +439,24 @@
             <p id="peerStats"></p>
             <p id="peerChecks"></p>
             <p id="peerSelection" hidden></p>
+            <details id="packetPaths" hidden>
+              <summary>Seçili robotun kullandığı mesajlar</summary>
+              <ul id="pathList"></ul>
+            </details>
+          </section>
+          <section id="channelReport" aria-labelledby="channelTitle" hidden>
+            <h3 id="channelTitle">Plan kanalı</h3>
+            <p id="channelSummary"></p>
+            <div id="packetChart" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+            <dl id="packetStats">
+              <div><dt>Alınan</dt><dd id="received"></dd></div>
+              <div><dt>Kayıp</dt><dd id="dropped"></dd></div>
+              <div><dt>Geçersiz</dt><dd id="rejected"></dd></div>
+              <div><dt>Yolda</dt><dd id="queuedPackets"></dd></div>
+            </dl>
+            <p id="channelTraffic"></p>
+            <p id="channelUse"></p>
+            <p id="relayUse" hidden></p>
           </section>
           <section id="airReport" aria-labelledby="airTitle" hidden>
             <h3 id="airTitle">Hava sahası ve uçuş rotaları</h3>
@@ -480,6 +545,7 @@
           <option value="rescue">Devir ve roller</option>
           <option id="peerFilter" value="peers" hidden>Komşu koordinasyonu</option>
           <option id="peerSafetyFilter" value="peerSafety" hidden>Kanal ve merkez</option>
+          <option id="relayFilter" value="peerRelay" hidden>Plan aktarımları</option>
           <option id="airFilter" value="air" hidden>Hava sahası</option>
           <option id="meshFilter" value="mesh" hidden>Kovan bağlantısı</option>
           <option id="switchFilter" value="switches" hidden>Kovan arızaları</option>
@@ -522,6 +588,12 @@
     <article>
       <h2 id="guideTitle">Kovan modeli nasıl çalışıyor?</h2>
       <p>HiveWing taşıyıcıları HivePod kapsüllerini yardım bölgelerine götürür. Bir kapsül ancak iniş süresi dolduğunda teslim edilmiş sayılır. Harita ve talepler kurgusaldır.</p>
+      <h3>Bağlantı kurtarma</h3>
+      <p><b>Arıza deneyi → Bağlantı kurtarma → Başlat</b> ile 36 robotun uçuşunu izle. 7–11. saniyelerde radyolar susar. 18–45. saniyelerde R1 kapanır. 20–60. saniyelerde kovanlar ayrı çalışır. Bu sırada robotlar yalnızca kendi gruplarında plan aktarabilir.</p>
+      <p>Sarı çizgiler doğrudan bağlantıları, pembe kesikli oklar hâlâ kullanılabilen aktarmalı mesajları örnekler. Pembe halka aracı robotu işaretler. 18. saniyede <b>HF-006</b> robotunu seç. <b>Görevler</b> ekranında plan yapılırken hangi mesajın kaç milisaniyelik olduğunu incele. <b>Plan aktarımları</b> filtresi aracı robotlardan bilgi alan kararları gösterir.</p>
+      <p><b>Plan kanalı</b> menüsünde <b>Anlık</b> seçimiyle komşular karar anında plan paylaşır. <b>Doğrudan</b> modunda plan paketleri gecikmeli ulaşır ve bazıları kaybolabilir. <b>Aktarmalı</b> modunda bir komşu paketi bir adım daha iletebilir. Her adımda gecikme ve kayıp olasılığı tekrar uygulanır.</p>
+      <p>Gecikmeli kanallarda yerdeki robotlar kalkış kararlarını en fazla 1,5 saniyelik bir dinleme süresine yayar. Uçuş planları değiştiğinde ve yarım saniyede bir paylaşılır. Robotlar 1,5 saniyeden eski mesajları kullanmaz. Aynı planın iki kopyası da geçerliyse doğrudan geleni seçerler.</p>
+      <p><b>Dizi</b> numarası rastgele kayıpları belirler. Aynı koşulları tekrarlamak için bu numarayı koru. Harita altındaki kayıp oranı deneyde gerçekleşen kaybı, <b>Aktarımla</b> sayacı ise planlamada kullanılan aracı robot mesajlarını gösterir.</p>
       <h3>Komşu koordinasyonu</h3>
       <p><b>Arıza deneyi → Komşu koordinasyonu → Başlat</b> ile üç irtifada plan paylaşımını izle. Sarı çizgiler doğrudan bağlantılardan bir örnek gösterir. Bir robotu işaretlediğinde veya seçtiğinde tüm güncel komşularını ve aynı irtifadaki menzilini görebilirsin. <b>Harita katmanları → Komşu bağlantıları</b> ile çizgileri gizleyebilirsin.</p>
       <p>Harita altındaki <b>Komşuyla</b> sayacı yakın robotlardan gelen bilgiyi kullanan planları, <b>Tek başına</b> mesaj almadan verilen kararları gösterir. Robotun duyamadığı bir uçuş planıyla çakışma öngörülürse merkez planı yeniler. Her uçuş ayrıca merkezi güvenlik kontrolünden geçer.</p>

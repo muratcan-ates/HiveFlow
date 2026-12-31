@@ -694,8 +694,8 @@ button:disabled,select:disabled{cursor:default}
 }
 
 /* Each hive has an independent charging queue. */
-#hiveChoice,#environmentChoice,#altitudeChoice,#coordinationChoice,#rangeChoice{margin-bottom:9px}
-#hiveMode,#environment,#altitude,#coordination,#peerRange{font-size:14px;height:35px;padding-inline:10px 27px;color:var(--white)}
+#hiveChoice,#environmentChoice,#altitudeChoice,#coordinationChoice,#rangeChoice,#channelChoice{margin-bottom:9px}
+#hiveMode,#environment,#altitude,#coordination,#peerRange,#channel{font-size:14px;height:35px;padding-inline:10px 27px;color:var(--white)}
 #hubBar{padding:8px 16px 11px;background:#0c1a30;border-top:1px solid var(--line)}
 .hubStats{display:flex;align-items:center;gap:18px;font-size:13px;color:#bed0e9;margin-bottom:7px}
 .hubStats strong{margin-right:auto;color:var(--white)}
@@ -879,4 +879,54 @@ button:disabled,select:disabled{cursor:default}
   .large.local #peerTotals,.large.local #peerDecision{display:none}
   .large.local #peerRadio{min-height:32px}
   .large.local .peerState{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+}
+
+/* Air traffic decisions and per-hop radio transmissions use separate units. */
+#channelControls{display:grid;grid-template-columns:1.25fr 1fr .9fr;gap:8px;margin-bottom:9px}
+#channelControls label{display:block;color:#bdcce1;margin-bottom:4px;font-size:14px}
+#channelControls select{height:35px;padding:0 21px 0 8px;font-size:13px}
+#channelControls svg{width:15px;right:5px;top:8px}
+#channelBar{display:flex;align-items:center;justify-content:space-between;gap:6px 15px;padding:8px 16px;
+  color:#c4d4e9;background:#0a182c;border-top:1px solid #2b435e;font-size:13px}
+#channelBar strong,#relayKey{display:flex;align-items:center;gap:6px}
+#channelBar strong{color:#9ed9ff}
+#channelBar b{color:var(--white);margin-left:3px}
+#channelBar svg{width:17px;height:17px}
+#channelBar #relayKey b,#ledger .relayed{color:#ff8cc7}
+#relayKey::before{content:"";border-top:2px dashed #ff8cc7;width:18px}
+#packetPaths ul{list-style:none;margin:6px 0;padding:0;font-size:13px;color:#ffe6a7}
+#packetPaths li{padding:5px 0}
+#packetPaths li+li{border-top:1px solid var(--line)}
+#packetChart{display:flex;height:7px;margin-top:12px;background:#233851;border-radius:5px;overflow:hidden}
+#packetChart i{flex:0 0 0}
+#packetChart i,#packetStats dt::before{background:var(--packet)}
+#packetChart i:nth-child(1),#packetStats div:nth-child(1){--packet:var(--mint)}
+#packetChart i:nth-child(2),#packetStats div:nth-child(2){--packet:#ffa888}
+#packetChart i:nth-child(3),#packetStats div:nth-child(3){--packet:#d0b4ff}
+#packetChart i:nth-child(4),#packetStats div:nth-child(4){--packet:#8dccff}
+#ledger #packetStats{grid-template-columns:repeat(4,1fr);background:none;border:0;padding:0;margin:10px 0}
+#ledger #packetStats div{padding-inline:10px 2px}
+#ledger #packetStats div:first-child{padding-left:0}
+#packetStats dt::before{content:"";display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%}
+#ledger #packetStats dd{color:var(--white)}
+#ledger #channelTraffic,#ledger #relayUse{font-size:13px}
+@media(max-width:1150px){
+  #channelBar{font-size:12px;padding-inline:11px;column-gap:9px}
+}
+@media(max-width:670px){
+  #channelBar{display:grid;grid-template-columns:1fr auto;gap:5px 10px}
+  #channelBar>span:nth-child(even){text-align:right}
+  #channelBar #relayKey{grid-area:3/1/4/3}
+}
+@media(max-width:470px){
+  #ledger #packetStats{grid-template-columns:1fr 1fr;row-gap:9px}
+  #ledger #packetStats div:nth-child(odd){border:0;padding-left:0}
+}
+@media(max-width:979px) and (max-height:960px){
+  .large.local #hubControls,.large.local .hubStats,.large.local #meshCounts{display:none}
+  .large.local #meshBar{margin:0;padding:0;border:0}
+  .large.local #hubBar{padding-block:5px}
+}
+@media(max-height:750px){
+  .large #channelBar{display:none}
 }

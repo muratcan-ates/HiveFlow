@@ -457,17 +457,20 @@
   // runs. Defaults are fixed so an unrelated control cannot change a drill.
   function create(options = {}) {
     const { drill = 'none' } = options;
-    const peerDrill = drill === 'neighbors' || drill === 'silence';
+    const peerDrill = ['neighbors','silence','regroup'].includes(drill);
     const layeredDrill = drill === 'altitude' || peerDrill;
     if (!layeredDrill && !['none','handover','scout','hub','partition','weather'].includes(drill)) throw new RangeError('Unknown drill');
     const { count = 36, scenario = 'balanced', adaptive, mode:requestedMode,
       densityOverride = null, autoFail = true, autoOutage = true,
       coordination = 'central', peerRange = 120,
+      channel = 'instant', delayMs = 300, loss = 20, seed = 42,
       policy = 'dance', environment = 'off', altitude = 'off', autoSurge = true, target = 100, ports = 12, hiveMode = 'single',
       power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : layeredDrill || ['hub','partition','weather'].includes(drill) ? {
         environment:layeredDrill || drill === 'weather' ? 'wind' : 'off',
         altitude:layeredDrill ? 'layers' : 'off',
-        coordination:peerDrill ? 'local' : 'central',
+        coordination:peerDrill ? 'local' : 'central', channel:drill==='regroup' ? 'relay' : 'instant',
+        // Seed 4 makes the alternate path visible at the first R1 closure.
+        seed:drill==='regroup' ? 4 : 42,
         scenario:'continuous', hiveMode:'smart', policy:'fairDance', autoFail:drill === 'partition',
       } : {
         scenario:'continuous', count:12, power:'full', autoFail:drill === 'handover',
@@ -483,6 +486,11 @@
         (coordination === 'local' && !['layers','adaptive'].includes(altitude))) {
       throw new RangeError('Local coordination requires multi-layer flights');
     }
+    if (!['instant','direct','relay'].includes(channel) || (channel!=='instant' && coordination!=='local')) {
+      throw new RangeError('Packet simulation requires local coordination');
+    }
+    if (![100,300,600].includes(delayMs) || ![0,20,50,100].includes(loss) ||
+        !Number.isInteger(seed) || seed<1 || seed>2147483647) throw new RangeError('Invalid packet settings');
     if (![60,120,240].includes(peerRange)) throw new RangeError('Invalid peer range');
     if (hiveMode !== 'single' && (scenario !== 'continuous' || !['nearest','smart'].includes(hiveMode))) {
       throw new RangeError('Multiple hives require continuous service and a valid return policy');
@@ -545,11 +553,18 @@
           remainder -= DT;
           s.time = ++ticks * DT;
           tick(s, frames, controls, survey, moves, remainder < DT - 1e-10);
+          const radio=s.peers?.channel;
+          if (radio) radio.advance();
           if (s.airspace) traffic.prepare(s);
+          if (radio) {
+            if (s.finished && radio.pending) radio.reset();
+            else for (const d of drones) if (d.itinerary) radio.publish(d);
+          }
           if (drill === 'weather' && (s.time === 17 || s.time === 55)) s.setRestriction(s.time === 17);
           if (drill === 'silence' && (s.time === 16 || s.time === 19)) s.setPeerRadio(s.time === 19);
           if (layeredDrill && (s.time === 18 || s.time === 45)) s.setRestriction(s.time === 18);
           if (drill === 'partition' && (s.time === 12 || s.time === 150)) s.setPartition(s.time === 12);
+          if (drill==='regroup' && (s.time===20 || s.time===60)) s.setPartition(s.time===20);
           // A manual split may exhaust all local work. Stop here instead
           // of consuming the remaining batch or timing out during the pause.
           if (s.mesh?.awaiting) { remainder = 0; break; }
@@ -575,6 +590,7 @@
         mesh.attach(s);
         s.setPartition = value => {
           if (!s.mesh.toggle(value)) return false;
+          s.peers?.channel?.reset();
           network.refresh(s);
           survey.sync(true);
           sense(s.drones);
@@ -591,12 +607,13 @@
       }
       if (connected) network.attach(s, power, autoOutage);
       if (s.operation) operation.prepare(s);
-      if (coordination === 'local') peers.attach(s,peerRange);
+      if (coordination === 'local') peers.attach(s,peerRange,{channel,delayMs,loss,seed});
       if (environment !== 'off') traffic.attach(s,environment,altitude);
       if (scenario === 'recharge') charging.attach(s);
       s.fail = id => {
         if (!relay.fail(s, id)) return false;
         if (s.airspace) traffic.forget(s.drones[id-1]);
+        s.peers?.channel?.reset(id);
         if (s.charging) charging.remove(s,id);
         if (s.operation) operation.remove(s,id);
         if (s.net) network.refresh(s);
@@ -608,6 +625,7 @@
         const mute = s.mute;
         s.mute = (id,value) => {
           if (!mute(id,value)) return false;
+          if (value) s.peers?.channel?.reset(id);
           survey.sync();
           return true;
         };

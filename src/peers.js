@@ -1,8 +1,9 @@
-// One-hop exchange at each reservation decision. No base station, relayed
-// route, shared task ledger or simulator-wide flight list enters propose().
+// The selector sees only the received messages and the robot’s own options.
+// Instant mode keeps the original one-hop exchange at reservation time.
 (function () {
   'use strict';
   const node = typeof module !== 'undefined' && module.exports;
+  const channel = node ? require('./channel.js') : null;
   const mesh = node ? require('./mesh.js') : null;
   const inTraffic = d => ['scouting','flight','drop','returning'].includes(d.state);
   const counters = ['messages','coordinated','solo','fallbacks','aligned','switches','localChecks','remoteChecks'];
@@ -43,6 +44,12 @@
     const inbox=[], hidden=[];
     for (const entry of entries) {
       const {d,plan}=entry;
+      if (s.peers.channel) {
+        const message=s.peers.channel.lookup(d,receiver,plan);
+        if (message) inbox.push(message);
+        else hidden.push(entry);
+        continue;
+      }
       if (distance(s,d,receiver)>s.peers.range) { hidden.push(entry); continue; }
       inbox.push({id:d.id,level:plan.level,destination:destination(d),segments:plan.segments});
     }
@@ -86,15 +93,19 @@
     }};
   }
 
-  function attach(s,range) {
+  function attach(s,range,options) {
     const peers={range,enabled:true,rounds:0,plans:0,get links() { return links(s); }};
     for (const key of counters) peers[key]=0;
     s.peers=peers;
+    if (options && options.channel!=='instant') {
+      (channel || globalThis.HiveChannel).attach(s,options,distance,destination,inTraffic);
+    }
     // An operator can isolate the one-hop channel without muting dispatch
     // radios or undoing a previously agreed path.
     s.setPeerRadio = enabled => {
       if (s.finished || typeof enabled!=='boolean' || enabled===peers.enabled) return false;
       peers.enabled=enabled;
+      if (!enabled) peers.channel?.reset();
       s.events.push({time:s.time,type:enabled?'peerResumed':'peerPaused',
         robotId:null,taskId:null,target:null,from:null,bids:0});
       return true;
@@ -118,6 +129,7 @@
       if (peer.aligned) round.aligned++;
       if (peer.switched) round.switches++;
       const fields={robotId:d.id,taskId:d.taskId,target:d.target,level};
+      s.peers.channel?.record(peer,fields,log);
       if (peer.mode==='fallback') log(s,'peerFallback',{...fields,from:peer.blocker});
       if (peer.switched) log(s,'peerChoice',{...fields,oldLevel:peer.initial,amount:peer.ids.length});
     }
