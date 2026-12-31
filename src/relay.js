@@ -48,7 +48,7 @@
   }
 
   function log(s, type, robot, task, extra = {}) {
-    s.events.push({ time:s.time, type, robotId:robot.id, taskId:task.id, target:task.target,
+    s.events.push({ time:s.time, type, robotId:robot.id, taskId:task?.id ?? null, target:task?.target ?? null,
       from:null, bids:0, ...extra });
   }
 
@@ -82,26 +82,40 @@
     });
   }
 
+  // Both a controlled return and a failure leave the pod at a real position.
+  // A robot that has already left it can fail without opening it twice.
+  function withdraw(s, d, state) {
+    // Before pickup the pod is still at its original position. Afterwards the
+    // new carrier has it, including during an interrupted, unconfirmed drop.
+    if (d.leg === 'deliver') taskOf(s,d.taskId).pickup = point(d);
+    const released = d.taskId === null ? [...d.queue] : [d.taskId, ...d.queue];
+    Object.assign(d, { state, taskId:null, leg:null, vx:0, vy:0, progress:0,
+      held:false, heldBy:null, avoiding:false, neighbors:0, density:0 });
+    d.queue.length = 0;
+    for (const taskId of released) release(s, taskOf(s, taskId), d);
+  }
+
+  function finished(s) {
+    return s.stats.delivered === s.drones.length && (!s.charging || !s.drones.some(network.servicing));
+  }
+
   function fail(s, id, reason) {
     if (s.finished || !Number.isInteger(id) || id < 1 || id > s.drones.length) return false;
     const d = s.drones[id - 1];
-    if (!airborne(d) && !(d.state === 'done' && d.queue.length)) return false;
-    const task = taskOf(s, d.taskId ?? d.queue[0]);
-    // Before pickup the pod is still at its original position. Afterwards the
-    // new carrier has it, including during an interrupted, unconfirmed drop.
-    if (d.leg === 'deliver') task.pickup = point(d);
-    const released = d.taskId === null ? [...d.queue] : [task.id, ...d.queue];
-    Object.assign(d, { state:'failed', taskId:null, leg:null, vx:0, vy:0, progress:0,
-      held:false, heldBy:null, avoiding:false, neighbors:0, density:0 });
-    d.queue.length = 0;
+    if (!airborne(d) && !d.queue.length && !network.servicing(d)) return false;
+    const taskId = d.taskId ?? d.queue[0];
+    const task = taskId == null ? null : taskOf(s,taskId);
     s.stats.failed++;
     log(s, 'failed', d, task, reason ? {reason} : {});
-    // Rebid one request at a time so the next round includes the new load.
-    for (const taskId of released) release(s, taskOf(s, taskId), d);
-    if (s.stats.failed === s.drones.length) {
+    withdraw(s, d, 'failed');
+    // A failure during a final charge never undoes a completed delivery.
+    if (finished(s)) {
+      s.finished = true;
+    } else if (s.stats.failed === s.drones.length) {
       s.stranded = s.finished = true;
       if (s.net) s.endReason = 'failed';
-      log(s, 'stranded', d, task, s.net ? {reason:s.endReason} : {});
+      log(s, 'stranded', d, task ?? s.tasks.find(t => t.status === 'open'),
+        s.net ? {reason:s.endReason} : {});
     }
     return true;
   }
@@ -176,7 +190,7 @@
     return task.pickup ? [d, task.pickup, task.slot] : [d, task.slot];
   }
 
-  function launch(s, diameter) {
+  function launch(s, diameter, onLaunch) {
     if (!s.stats.handovers || s.finished) return;
     const moving = s.drones.filter(airborne);
     // First let outbound traffic clear the plane. Delivered vehicles wait at
@@ -201,10 +215,11 @@
       d.progress = d.vx = d.vy = 0;
       d.target = task.target;
       d.slot = task.slot;
+      if (onLaunch) onLaunch(s,d,task);
     }
   }
 
-  const api = { plan, attach, fail, beforeStep, arrive, complete, launch, estimate, award };
+  const api = { plan, attach, fail, finished, withdraw, beforeStep, arrive, complete, launch, estimate, award };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else globalThis.HiveRelay = api;
 })();

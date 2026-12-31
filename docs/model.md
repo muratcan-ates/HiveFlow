@@ -2,6 +2,8 @@
 
 Bu sayfa 0.2 ile gelen dört karşılaştırma senaryosunu anlatır. 0.3’teki [görev devri senaryosu](gorev-devri.md) ilk atamayı tekliflerle yapar. Devralma uçuşları için ayrıca rota ayırır. 0.4’teki [ağ ve batarya senaryosu](ag-ve-batarya.md) devralma kararına iletişim gecikmesini, kopan bağlantıları ve kalan enerjiyi ekler.
 
+0.5’teki [kovana dönüş senaryosunda](kovana-donus.md) robotlar yarım kalan kapsüller için yeniden teklif vermeden önce kovanda şarj olabilir. Bu sayfadaki uçuş kurallarına tek şarj noktası, dönüş uçuşları ve bekleme sırası eklenir.
+
 ## Görev ataması
 
 Operatör bir senaryo seçer. Yazılım bölge kotalarını en büyük kalan yöntemiyle tamsayıya çevirir. Böylece toplam talep, filodaki araç sayısına eşittir. Örneğin A öncelikli, 36 robotlu koşuda kotalar 22, 7 ve 7 olur. Başlangıç noktaları ve teslim yuvaları altıgen komşuluk oluşturacak şekilde dizilir.

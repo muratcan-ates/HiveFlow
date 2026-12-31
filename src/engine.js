@@ -6,7 +6,9 @@
     ? require('./network.js') : globalThis.HiveNetwork;
   const relay = typeof module !== 'undefined' && module.exports
     ? require('./relay.js') : globalThis.HiveRelay;
-  const active = d => d.state === 'flight' || d.state === 'drop';
+  const charging = typeof module !== 'undefined' && module.exports
+    ? require('./charging.js') : globalThis.HiveCharging;
+  const active = d => d.state === 'flight' || d.state === 'drop' || d.state === 'returning';
   const DT = 1 / 30;
   const RADIUS = 6;
   const SENSE = 55;
@@ -310,7 +312,8 @@
       relay.beforeStep(s);
       if (s.finished) return;
     }
-    const recovery = s.tasks && s.drones.some(d => active(d) && s.tasks[d.taskId - 1].transfers);
+    const recovery = s.tasks && s.drones.some(d => d.state === 'returning' ||
+      (active(d) && s.tasks[d.taskId - 1].transfers));
     const next = frames.findIndex(f => f.time >= s.time);
     const index = next < 0 ? frames.length - 1 : next;
     const a = frames[index - 1], b = frames[index];
@@ -319,10 +322,11 @@
     const moves = s.drones.map((d, i) => {
       const p = a.points[i], q = b.points[i];
       const m = { x: 0, y: 0, dx: 0, dy: 0, brake: 0, risk: 0, avoiding: false };
-      if (recovery && d.state === 'flight') {
+      if (d.state === 'returning' || (recovery && d.state === 'flight')) {
         // Fly exactly to the released pod, then exactly to its reserved pad.
         // Never cut a corner when a single tick would overshoot a waypoint.
-        const nextPoint = d.leg === 'pickup' ? s.tasks[d.taskId - 1].pickup : d.slot;
+        const nextPoint = d.state === 'returning' ? s.hive :
+          d.leg === 'pickup' ? s.tasks[d.taskId - 1].pickup : d.slot;
         const dx = nextPoint.x - d.x, dy = nextPoint.y - d.y;
         const scale = Math.min(1, 60 * DT / (Math.hypot(dx, dy) || 1));
         m.x = dx * scale;
@@ -389,18 +393,21 @@
       }
     });
     s.stats.maxHeld = Math.max(s.stats.maxHeld, held);
-    s.finished = s.stranded || s.stats.delivered === s.drones.length;
+    if (s.charging) charging.advance(s,DT);
+    s.finished = s.stranded || relay.finished(s);
     if (s.net) network.afterStep(s, relay.estimate, relay.award);
-    if (s.tasks) relay.launch(s, DIAMETER);
+    if (s.charging) charging.dispatch(s, DIAMETER);
+    else if (s.tasks) relay.launch(s, DIAMETER);
     sense(s.drones);
   }
 
   function create({ count = 36, scenario = 'balanced', adaptive, mode,
-    densityOverride = null, autoFail = true, autoOutage = true, power = 'mixed' } = {}) {
+    densityOverride = null, autoFail = true, autoOutage = true,
+    power = scenario === 'recharge' ? 'limited' : 'mixed' } = {}) {
     if (!Number.isInteger(count) || count < 1 || count > 100) {
       throw new RangeError('count must be an integer from 1 to 100');
     }
-    if (!['balanced', 'urgent', 'corridor', 'braking', 'relay', 'network'].includes(scenario)) {
+    if (!['balanced', 'urgent', 'corridor', 'braking', 'relay', 'network', 'recharge'].includes(scenario)) {
       throw new RangeError('Unknown scenario');
     }
     if (typeof autoFail !== 'boolean') throw new TypeError('autoFail must be a boolean');
@@ -418,7 +425,8 @@
     const zones = ZONES.map(z => ({ ...z }));
     const pitch = Math.min(32, 208 / Math.sqrt(count));
     const start = lattice(HIVE, count, pitch, 1);
-    const plan = ['relay','network'].includes(scenario) ? relay.plan(start, requests(count, zones, false).flat()) : null;
+    const connected = scenario === 'network' || scenario === 'recharge';
+    const plan = scenario === 'relay' || connected ? relay.plan(start, requests(count, zones, false).flat()) : null;
     const frames = plan
       ? [{ time:0, points:start }, { time:22, points:plan.goals }]
       : routes(start, zones, scenario);
@@ -454,9 +462,11 @@
     };
     if (plan) {
       relay.attach(s, plan.tasks, autoFail);
-      if (scenario === 'network') network.attach(s, power, autoOutage);
+      if (connected) network.attach(s, power, autoOutage);
+      if (scenario === 'recharge') charging.attach(s);
       s.fail = id => {
         if (!relay.fail(s, id)) return false;
+        if (s.charging) charging.remove(s,id);
         if (s.net) network.refresh(s);
         sense(s.drones);
         return true;

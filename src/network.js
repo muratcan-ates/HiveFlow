@@ -10,6 +10,10 @@
   const DISTANCE = 24;       // model distance per battery point
   const GRACE = 5;
   const distance = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
+  const travelCost = (a,b) => distance(a,b) / DISTANCE;
+  // A docked or returning robot can relay a message but cannot promise work.
+  const available = d => d.state === 'flight' || d.state === 'drop' || d.state === 'done';
+  const servicing = d => d.state !== 'failed' && !available(d);
 
   function event(s, type, robotId = null, task = null, extra = {}) {
     s.events.push({ type, time:s.time, robotId, taskId:task?.id ?? null,
@@ -40,7 +44,7 @@
       if (!request.round) continue;
       const paths = request.round.paths;
       for (const [id,path] of paths) {
-        if (net.blackout || !intact(s,path)) {
+        if (net.blackout || !available(s.drones[id-1]) || !intact(s,path)) {
           paths.delete(id);
           net.invalidated++;
         }
@@ -108,15 +112,28 @@
     return d.battery - required({ x:d.x, y:d.y, load:0 }, task) >= RESERVE;
   }
 
+  function remainingAfter(d, agent, task) {
+    const drops = d.queue.length + (d.taskId === null ? 0 : 1-d.progress);
+    return d.battery - required(agent,task) - drops;
+  }
+
   function attempt(s, task, request, estimate, award) {
     const net = s.net;
     if (request.retry > s.time + 1e-9 || !net.connected) return;
     if (!request.round) {
       // Invitations and replies share one bounded collection window. A peer
       // that was offline when invitations went out must wait for a new round.
-      request.round = {
-        invited:net.connected, paths:new Map(net.routes), until:s.time + 2 * HOP * net.maxHops,
-      };
+      const paths = new Map(net.routes);
+      let maxHops = net.maxHops;
+      if (s.charging) {
+        maxHops = 0;
+        for (const [id,path] of paths) {
+          if (!available(s.drones[id-1])) paths.delete(id);
+          else maxHops = Math.max(maxHops, path.length - 1);
+        }
+        if (!paths.size) return;
+      }
+      request.round = { invited:paths.size, paths, until:s.time + 2 * HOP * maxHops };
       return;
     }
     if (s.time + 1e-9 < request.round.until) return;
@@ -127,8 +144,7 @@
       // Multiple auctions can close on the same tick. Reprice the entire
       // remaining queue in ledger order so no unit pledges its energy twice.
       const agent = estimate(s,d);
-      const drops = d.queue.length + (d.taskId === null ? 0 : 1-d.progress);
-      const remaining = d.battery - required(agent,task) - drops;
+      const remaining = remainingAfter(d, agent, task);
       if (remaining >= RESERVE) {
         candidates.push({ ...agent, remaining, hops:path.length-1 });
       } else {
@@ -142,6 +158,7 @@
     const { invited, paths } = request.round;
     request.round = null;
     if (!candidates.length) {
+      if (s.charging) request.needsCharge = true;
       request.retry = s.time + 0.5;
       return;
     }
@@ -160,7 +177,7 @@
       if (task.status !== 'open' || task.owner !== null) throw new Error('Invalid pending task');
       attempt(s, task, request, estimate, award);
     }
-    const busy = s.drones.some(d => d.taskId !== null || d.queue.length);
+    const busy = s.drones.some(d => d.taskId !== null || d.queue.length || servicing(d));
     if (busy || !net.pending) {
       net.idleSince = null;
       return;
@@ -186,7 +203,8 @@
     event(s,'stranded',null,task,{reason:s.endReason});
   }
 
-  const api = { attach, beforeStep, afterStep, enqueue, refresh, spend, canLaunch };
+  const api = { attach, beforeStep, afterStep, enqueue, refresh, spend, canLaunch,
+    available, servicing, travelCost, remainingAfter };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else globalThis.HiveNetwork = api;
 })();

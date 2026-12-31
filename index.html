@@ -11,6 +11,7 @@
   <script defer src="src/radio.js"></script>
   <script defer src="src/network.js"></script>
   <script defer src="src/relay.js"></script>
+  <script defer src="src/charging.js"></script>
   <script defer src="src/engine.js"></script>
   <script defer src="src/atlas.js"></script>
   <script defer src="src/map.js"></script>
@@ -36,12 +37,13 @@
     <symbol id="i-transfer" viewBox="0 0 24 24"><path d="M3 7H20L16 3M21 17H4L8 21M16 11 20 7M8 13 4 17"/></symbol>
     <symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.8 7.8A6 6 0 0 0 7.8 16.2M16.2 7.8A6 6 0 0 1 16.2 16.2M4.9 4.9A10 10 0 0 0 4.9 19.1M19.1 4.9A10 10 0 0 1 19.1 19.1"/></symbol>
     <symbol id="i-battery" viewBox="0 0 24 24"><rect x="2" y="6" width="17" height="12" rx="2"/><path d="M22 10V14M6 10V14M10 10V14M14 10V14"/></symbol>
+    <symbol id="i-charge" viewBox="0 0 24 24"><path d="M14 2 4 14H11L10 22 20 10H13Z"/></symbol>
     <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2V12M6.5 5A9 9 0 1 0 17.5 5"/></symbol>
   </svg>
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v0.4.0</span>
+      <span class="version">v0.5.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -91,6 +93,20 @@
           </span>
           <span title="Henüz bir taşıyıcıya atanamayan kapsüller"><span id="pendingLabel">Teklif bekleyen</span> <b id="pending">0</b></span>
         </div>
+        <div id="chargeBar" hidden role="group" aria-label="Kovan şarj noktası">
+          <div id="dock">
+            <svg aria-hidden="true"><use href="#i-charge"/></svg>
+            <strong id="dockLabel">Şarj noktası boş</strong>
+            <progress id="dockMeter" aria-label="Şarjdaki robotun pil seviyesi" max="100" value="0" hidden></progress>
+            <b id="dockPower" hidden></b>
+          </div>
+          <div class="chargeStats">
+            <span title="Kovana dönen veya dönüş için kalkış bekleyen robot sayısı">Dönüşte <b id="returning">0</b></span>
+            <span title="Kovanda şarj sırası bekleyen robot sayısı">Sırada <b id="chargeQueue">0</b></span>
+            <span title="Tamamlanan şarj sayısı">Tam dolum <b id="cycles">0</b></span>
+            <span title="Her tam şarjdan sonraki ilk kalkışlar">Yeniden uçuş <b id="rejoined">0</b></span>
+          </div>
+        </div>
         <div id="relayLog" hidden>
           <div id="relayUpdate" role="status" aria-atomic="true">
             <svg aria-hidden="true"><use href="#i-transfer"/></svg>
@@ -98,7 +114,7 @@
           </div>
           <div class="relayStats">
             <div>Devre dışı<b id="failed">0</b></div>
-            <div title="Bir görev birden fazla kez el değiştirebilir">Devir<b id="handovers">0</b></div>
+            <div title="Aynı görev birden fazla kez atanabilir"><span id="assignmentLabel">Devir</span><b id="handovers">0</b></div>
             <div title="Devralındıktan sonra teslim edilen kapsüller">Kurtarılan<b id="recovered">0</b></div>
           </div>
         </div>
@@ -120,7 +136,8 @@
         <h2>Görev planı</h2>
         <label class="field" for="scenario">Senaryo</label>
         <div class="select"><select id="scenario" aria-describedby="summary">
-          <option value="network" selected>Ağ ve batarya</option>
+          <option value="recharge" selected>Kovana dönüş</option>
+          <option value="network">Ağ ve batarya</option>
           <option value="relay">Görev devri</option>
           <option value="balanced">Dengeli dağıtım</option>
           <option value="urgent">A bölgesi öncelikli</option>
@@ -136,9 +153,9 @@
           <div id="powerOption" hidden>
             <label for="battery">Başlangıç pili</label>
             <div class="select"><select id="battery">
-              <option value="mixed" selected>Karışık</option>
+              <option value="mixed">Karışık</option>
               <option value="full">Dolu</option>
-              <option value="limited">Düşük</option>
+              <option value="limited" selected>Düşük</option>
             </select><svg><use href="#i-chevron"/></svg></div>
           </div>
           <div class="faultLine">
@@ -147,6 +164,8 @@
             <button id="mute" aria-describedby="faultHint" hidden><svg aria-hidden="true"><use href="#i-radio"/></svg><span id="muteAction">Radyoyu kapat</span></button>
             <button id="fail"><svg aria-hidden="true"><use href="#i-power"/></svg>Devre dışı bırak</button>
           </div>
+          <button id="drain" aria-describedby="faultHint" title="Pil seviyesini %25’e düşürüp robotun dönüş kararını dene" hidden>Pili %25’e indir</button>
+          <button id="recall" aria-describedby="faultHint" hidden><svg aria-hidden="true"><use href="#i-charge"/></svg>Kovana çağır</button>
           <p id="faultHint">Haritadan veya listeden bir robot seç.</p>
         </div>
         <div class="field" id="size">Robot sayısı</div>
@@ -188,8 +207,9 @@
       <p id="ledgerStats"></p>
       <div id="networkReport" hidden>
         <p id="networkSummary"></p>
+        <p id="chargeSummary" hidden></p>
         <details>
-          <summary>Robotların bağlantı ve pil durumu</summary>
+          <summary>Robotların bağlantı, pil ve görev durumu</summary>
           <div class="robotScroll">
             <table>
               <thead><tr><th scope="col">Robot</th><th scope="col">Pil</th><th scope="col">Bağlantı</th><th scope="col">Görev</th></tr></thead>
@@ -224,24 +244,31 @@
     <article>
       <h2 id="guideTitle">Kovan modeli nasıl çalışıyor?</h2>
       <p>Her HiveWing bir HivePod taşır. Bir kapsül ancak iniş süresi dolduğunda teslim edilmiş sayılır. Harita ve talepler kurgusaldır.</p>
-      <h3>01 &nbsp; Ağ ve batarya</h3>
+      <h3>01 &nbsp; Kovana dönüş</h3>
+      <p>Başlangıç pili düşükken bir robot arızalanırsa diğer robotların ek teslimata yetecek pili olmayabilir. Bu durumda bir robot kendi kapsülünü bulunduğu noktada bırakıp şarj için dönüşe hazırlanır. Başka bir robot veya şarjdan sonra aynı robot kapsülü alabilir.</p>
+      <p>Haritadan bir robot seçip <b>Kovana çağır</b> düğmesini deneyebilirsin. Talebin ulaşması için bağlantı, dönüş için yeterli pil gerekir. Robot ilk uçuşlar bitene kadar yerde bekler. <b>Dönüşte</b> sayısına bu robotlar da dahildir.</p>
+      <p>Robotun kendi kararını görmek için <b>12</b> robot ve <b>Karışık</b> pil profilini seçip otomatik arızayı kapat. Uçuşun 4. saniyesinde HF-001’i seç ve <b>Pili %25’e indir</b> düğmesine bas. Robot teslimata yetecek pili kalmadığında dönüş yolunu kontrol eder. %8 payı koruyarak kovana ulaşabiliyorsa kapsülünü bırakıp dönüşe hazırlanır.</p>
+      <p>Kovanda tek şarj noktası bulunur. Robotlar varış sırasına göre şarj olur. Pil seviyesi simülasyonda saniyede 6 yüzde puan artar. %100’e ulaşan robot yeniden teklif verebilir. <b>Yeniden uçuş</b> her tam dolumdan sonraki ilk kalkışı sayar. Bir robotun kendi kapsülünü geri alması da yeni bir atama sayılır.</p>
+      <p>Sarı halka ve kesikli hat kovana dönen robotu gösterir. Yıldırım simgesi şarjı, etrafındaki halka pil seviyesini gösterir. <b>Görevler</b> ekranında her robotun pilini ve hangi kapsülleri taşıdığını inceleyebilirsin.</p>
+      <p><b>Kovana dönüş</b> deneyini bitirince <b>Ağ ve batarya</b> senaryosunu seç ve başlangıç pilini tekrar <b>Düşük</b> yap. Bu kez şarj imkânı olmadan kaç kapsülün teslim edildiğini karşılaştır.</p>
+      <h3>02 &nbsp; Ağ ve batarya</h3>
       <p>İlk görevler kovanda paylaşılır. Robotlar kovanla veya A, B ve C istasyonlarıyla doğrudan ya da başka robotlar üzerinden haberleşir. Radyo menzili 270 birimdir. Her kablosuz geçiş bir atlamadır ve tek yönde 0,2 saniye sürer. Teklif turu, davetin en uzaktaki robota gidip yanıtın dönmesine yetecek kadar sürer.</p>
       <p><b>İletişim ağı</b> katmanını açıp bir robot seçerek istasyona kadar izlediği bağlantı yolunu görebilirsin. Turuncu nokta kapsama dışında kalan robotu, üzeri çizili halka kapalı radyoyu gösterir.</p>
       <p>Varsayılan deneyde 7. saniyede ağ kesilir. 8. saniyede bir robot arızalanır. Ağ 11. saniyede geri döner ve teklifler iletilir. <b>Görevler</b> ekranında bekleme süresini, kazananı ve pil yetersizliği nedeniyle elenen teklifleri görebilirsin.</p>
       <p><b>Radyoyu kapat</b> seçilen robotun veri alışverişini durdurur. Onaylanan uçuşları sürer. <b>Devre dışı bırak</b> ise taşıyıcıyı durdurur ve görevlerini yeniden paylaşıma açar. Bu iki işlem simülasyonu başa döndürmez.</p>
       <p>Başlangıç pili karışık profilde %55–100, dolu profilde %100, düşük profilde %48 olur. Her 24 harita birimi uçuş ve her iniş birer yüzde puan pil tüketir. Teklifler mevcut işleri, kapsüle gidişi ve teslimatı hesaba katar. En az %8 pil payı bırakmayan adaylar elenir. Pil değerleri bu simülasyona özgüdür.</p>
       <p>Uçuşlar bittikten sonra hâlâ teklif bekleyen görev varsa sürü 5 saniye daha dener. Bu sırada kapalı radyoları açabilirsin. Süre dolduğunda yolda olan uygun teklifler beklenir. Uygun teklif gelmezse simülasyon eksik teslimle sona erer.</p>
-      <h3>02 &nbsp; Görev paylaşımı</h3>
-      <p><b>Görev devri</b> senaryosunda her robot yakındaki bir teslim noktasına teklif verir. Aynı noktayı isteyen robotlardan biri görevi alır, diğerleri bir sonraki tercihe geçer. Robotlar yollarını kısaltmak için görevlerini takas edebilir. Her kapsül için tek bir teslim yeri vardır.</p>
+      <h3>03 &nbsp; Görev paylaşımı</h3>
+      <p>İlk üç senaryoda her robot yakındaki bir teslim noktasına teklif verir. Aynı noktayı isteyen robotlardan biri görevi alır, diğerleri bir sonraki tercihe geçer. Robotlar yollarını kısaltmak için görevlerini takas edebilir. Her kapsül için tek bir teslim yeri vardır.</p>
       <p>Bir robot devre dışı kalırsa sağlıklı robotlar kalan işlerini ve kapsüle uzaklıklarını hesaba katarak teklif verir. En düşük maliyetli teklifi veren robot önce mevcut işini bitirir, sonra kalan kapsülü bulunduğu yerden alıp asıl hedefine götürür. Bu robot da arızalanırsa görevleri tekrar paylaşılır. Sağlıklı robot kalmazsa açık görevler eksik görünür.</p>
-      <p><b>Görev devri</b> senaryosunda devir anında gerçekleşir. <b>Ağ ve batarya</b> senaryosunda bağlantı ve uygun teklif beklenir. Kurtarma uçuşları, ilk teslimat dalgası bittikten sonra başlar. Her uçuş için rota ayrılır. Rotaları kesişen robotlar sırayla uçar.</p>
+      <p><b>Görev devri</b> senaryosunda devir anında gerçekleşir. <b>Kovana dönüş</b> ve <b>Ağ ve batarya</b> senaryolarında bağlantı ve uygun teklif beklenir. Kurtarma uçuşları, ilk teslimat dalgası bittikten sonra başlar. Her uçuş için rota ayrılır. Rotaları kesişen robotlar sırayla uçar.</p>
       <p>Haritada kırmızı çarpı arızayı, turuncu elmas alınmayı bekleyen kapsülü, turkuaz halka devralan robotu gösterir. <b>Görevler</b> ekranında ilk dağıtımı ve devir geçmişini inceleyebilirsin.</p>
       <p>Kalan dört senaryoda planlayıcı görevleri başlangıçta bölge ihtiyacına ve önceliğine göre dağıtır.</p>
-      <h3>03 &nbsp; Yaklaşan komşular</h3>
+      <h3>04 &nbsp; Yaklaşan komşular</h3>
       <p>Öndeki arının görüntüsü hızla büyüyorsa aradaki mesafe hızla kapanıyor olabilir. Model, konumlardan ve hızlardan bu büyümeyi tahmin eder. Yakın geçiş öngören robotlar yavaşlar veya yana açılır.</p>
       <p>Her robot 55 birimlik yarıçap içindeki komşularını sayar. Yakın komşular yoğunluk puanına daha fazla katkı yapar. Puan %100’e yaklaştıkça robotun rengi maviden sarıya döner. Bir robotun algı alanını ve bekleme sayısını görmek için üzerine gel veya dokun.</p>
       <p><b>Yoğunluğa göre</b> seçeneğinde robot önündeki en kısıtlayıcı komşuyu dikkate alır. Kalabalıkta daha erken yavaşlar ve daha az yana açılır. <b>Sabit</b> seçeneğinde önceki sürümdeki gibi yaklaşan komşuların itme etkileri toplanır. <b>Kapalı</b> seçildiğinde robotlar yerel tepki vermez.</p>
-      <h3>04 &nbsp; Ayrı bir son kontrol</h3>
+      <h3>05 &nbsp; Ayrı bir son kontrol</h3>
       <p>Her adımda iki merkezin birbirine en çok ne kadar yaklaşacağı kontrol edilir. 12 birimlik temas sınırına fazla yaklaşacak hareketler bekletilir. Kırmızı halkalar bu robotları gösterir. Öndeki robotun senaryo gereği durması ayrı bir olaydır. Yaklaşma tepkisini kapatsan da son kontrol çalışır.</p>
       <h3>Kendin dene</h3>
       <p>“Görev devri” senaryosunda “Başlat” düğmesine bas. Sekizinci saniyede görevi devralan robotu haritadan seçip devre dışı bırak. İki görevin nasıl paylaşıldığını “Görevler” ekranında izle. “Ani yavaşlama” senaryosunda “Karşılaştır” ile üç yaklaşma tepkisini sınayabilirsin. Sonuçlar gerçek uçuş güvenliğini göstermez.</p>

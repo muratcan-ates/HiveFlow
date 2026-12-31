@@ -6,9 +6,30 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında, tek düzlemde hareket eden robotları kullanıyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 0.5 · Robot ne zaman kovana dönmeli?
+
+`index.html` dosyasını tarayıcıda aç. Kurulum veya internet gerekmez. **Kovana dönüş** senaryosu 36 robot ve %48 başlangıç piliyle açılır. **4×** hızını seçip **Başlat** düğmesine bas.
+
+1. Haberleşme 7–11. saniyeler arasında kesilir. 8. saniyede HF-036 arızalanır. Diğer robotların hiçbiri %8 pil rezervini koruyarak ek teslimat üstlenemez.
+2. HF-031, C·33 kapsülünü bulunduğu noktada bırakır. İlk uçuşlar bitince kovana döner. Haritada sarı kesikli yolu, ardından kovanın çevresindeki dolum halkasını izle.
+3. HF-031 şarjdan sonra yeni teklif verir. Önce arızalı robotun B·24 kapsülünü, sonra kendi C·33 kapsülünü teslim eder. **Görevler** ekranında iki atamayı ayrı ayrı görebilirsin.
+
+| Robot | Şarj olmadan teslim | Kovana dönüşle teslim | Tüm kapsüllerin teslim süresi |
+| ---: | ---: | ---: | ---: |
+| 12 | 11/12 | 12/12 | 73,60 sn |
+| 36 | 35/36 | 36/36 | 74,93 sn |
+| 64 | 63/64 | 64/64 | 69,47 sn |
+| 100 | 99/100 | 100/100 | 69,47 sn |
+
+Her satırda iki koşunun başlangıç konumları, görevleri, pil seviyeleri, arızası ve ağ kesintisi aynı. Son sütun şarjlı koşuya ait. Şarjsız koşulda son kapsül sahipsiz kaldı. Karşılaştırmayı tekrarlamak için **Ağ ve batarya** senaryosunda **Başlangıç pili → Düşük** seç.
+
+**Pil kaybını dene.** Kovana dönüş senaryosunda **12 robot** ve **Karışık** pil seç. Otomatik arızayı kapat. 4. saniyede duraklat, HF-001’i seçip **Pili %25’e indir** düğmesine bas. HF-002, C·12 görevini üstlenir. Aynı işlemi yeni bir koşuda 16. saniyede dene. Bu kez kalan yol kısa olduğu için HF-001 teslimatı kendisi tamamlar.
+
+[Dönüş kararı, şarj sırası, deney sonuçları ve sınırlar](docs/kovana-donus.md)
+
 ## 0.4 · Bağlantı kesilince görevi kim devralır?
 
-1. `index.html` dosyasını tarayıcıda aç. İnternet veya kurulum gerekmez. **Ağ ve batarya** senaryosunda 36 robotla **Başlat** düğmesine bas.
+1. **Ağ ve batarya** senaryosunda **Karışık** pil ve **36 robot** seç. Otomatik arıza ve kesintiyi açıp **Başlat** düğmesine bas.
 2. 7. saniyede haberleşme kesilir. 8. saniyede HF-036 arızalanır. Diğer robotlar kendi görevlerine devam ederken B·24 yeni teklif bekler.
 3. Ağ 11. saniyede geri gelir. **Görevler** ekranında HF-031’in neden seçildiğini incele. Davet gönderilen 35 robottan 23’ünün ilk bağlantı yolu koptu, 7’sinin pil rezervi yetmedi ve 5 geçerli teklif kaldı.
 4. **Kesinti 7–11 sn** seçeneğini kapatıp deneyi tekrarla. Ardından **Başlangıç pili → Düşük** ile sonucu karşılaştır. Plan ayarları değişince simülasyon başa döner.
@@ -85,6 +106,8 @@ HTML, CSS ve JavaScript ile çalışır. Test ve derleme için Node.js 20 veya �
 
 ```sh
 node --test
+node scripts/charging-sweep.js
+node scripts/charging-sweep.js --range
 node scripts/network-sweep.js
 node scripts/relay-sweep.js
 node scripts/diagnose.js > docs/teshis.md
@@ -95,6 +118,7 @@ node scripts/build.js
 ```
 
 - Testler görev paylaşımını, yoğunluk ölçümünü, fren sonrası toparlanmayı ve teslimatları kontrol eder. 48 referans koşusunda iki adım arasındaki en küçük mesafe bağımsız olarak da hesaplanır.
+- Kovana dönüş taramasında aynı 74 koşunun 72’si tam teslimle bitti. 3.827 kapsül teslim edildi ve 24 şarj tamamlandı. Tek robot arızasında ve bütün radyoların kapatıldığı arızalı koşuda birer görev açık kaldı. Ek `--range` taraması 1–100 robotun her birini düşük pille, kesintili ve kesintisiz olarak sınar.
 - Ağ ve batarya taraması 74 koşuda 3.803 teslimat, 48 kurtarılan görev ve sıfır temas adımı kaydetti. 56 koşu tam teslimle, 18 koşu beklendiği gibi eksik teslimle sonuçlandı. Program açık görevleri ve nedenlerini de denetler.
 - Görev devri taraması 130 koşuda 6.345 teslimat, 153 devir, 144 kurtarılan görev ve sıfır temas adımı kaydetti. Tek robotun arızalandığı koşuda açık görev kalması testin beklenen sonucudur.
 - Önceki senaryoların taraması 1–100 robot, 4 senaryo ve 3 tepki modu içerir. 1.200 koşuda 60.600 teslimat ve sıfır temas adımı kaydedildi. Eksik teslimat, yanlış kota, harita veya geçit ihlali ve temas durumunda komut hata verir.
