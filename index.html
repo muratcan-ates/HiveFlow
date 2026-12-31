@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#081325">
+  <title>HiveFlow · Afet yardım simülasyonu</title>
+  <link rel="icon" href="assets/HiveFlow.svg">
+  <link rel="stylesheet" href="src/style.css">
+  <script defer src="src/engine.js"></script>
+  <script defer src="src/atlas.js"></script>
+  <script defer src="src/map.js"></script>
+  <script defer src="src/app.js"></script>
+</head>
+<body>
+  <svg width="0" height="0" class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-hex" viewBox="0 0 24 24"><path d="M12 2 21 7V17L12 22 3 17V7Z M3 7 12 12 21 7 M12 12V22 M7.5 4.5 16.5 9.5"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5V19Q8 17 12 20Q16 17 22 19V5Q16 3 12 6V20"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3V15M7 10 12 15 17 10M3 15V20H21V15"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4 20 12 6 20Z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path stroke-width="4" d="M7 5V19M17 5V19"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 10A8.5 8.5 0 1 1 5 17 M4 4V10H10"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10C20 15 12 22 12 22S4 15 4 10A8 8 0 0 1 20 10Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 2 22 7 12 12 2 7Z M2 12 12 17 22 12M2 17 12 22 22 17"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4V9M15 20H20V15M15 4H20V9M9 20H4V15"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M5 5 19 19M5 19 19 5"/></symbol>
+    <symbol id="i-flight" viewBox="0 0 24 24"><path d="M3 12 21 3 12 21 10 14 3 12ZM10 14 21 3"/></symbol>
+    <symbol id="i-distance" viewBox="0 0 24 24"><path d="M2 4V20M22 4V20M5 12H19M9 8 5 12 9 16M15 8 19 12 15 16"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 21 6C21 14 19 19 12 22 5 19 3 14 3 6Z M8 12 11 15 16 9"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9 12 15 18 9"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7V12L15 14"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap bar">
+      <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
+      <span class="version">v0.1</span>
+      <nav>
+        <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
+        <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="heading">
+      <h1>Afet yardım simülasyonu</h1>
+      <span class="location"><svg><use href="#i-pin"/></svg>İstanbul <span>·</span> Temsili harita</span>
+    </div>
+    <div class="workspace">
+      <section class="theatre panel" aria-label="Uçuş haritası ve oynatma">
+        <div class="stage">
+          <canvas width="1000" height="600" id="map" role="img" aria-label="Kovandan A, B ve C bölgelerine uçan robotların üstten temsili görünümü. Anlık veriler haritanın altında ve görev panelinde."></canvas>
+          <div class="hud">
+            <span role="status" id="status">Hazır</span>
+            <span class="clock"><svg><use href="#i-clock"/></svg><span id="time">00:00</span></span>
+          </div>
+          <div class="tools">
+            <button id="layers" aria-label="Harita katmanları" title="Harita katmanları" aria-controls="layerPanel" aria-expanded="false"><svg><use href="#i-layers"/></svg></button>
+            <button id="expand" aria-label="Haritayı büyüt" title="Haritayı büyüt" aria-pressed="false"><svg><use href="#i-expand"/></svg></button>
+          </div>
+          <div id="layerPanel" hidden>
+            <label><input type="checkbox" checked id="routes">Görev hatları</label>
+            <label><input type="checkbox" checked id="trails">Uçuş izleri</label>
+            <label><input type="checkbox" id="separation">Temas sınırları</label>
+          </div>
+          <div class="legend"><span><b>✦</b> HiveWing</span><span><i></i> HivePod</span><span><i></i> Yakın geçiş</span></div>
+          <div id="tooltip" hidden></div>
+        </div>
+        <div class="timeline">
+          <button id="play" class="primary"><svg><use href="#i-play"/></svg><span>Başlat</span></button>
+          <button id="reset" title="Başa dön" aria-label="Başa dön"><svg><use href="#i-reset"/></svg></button>
+          <div class="speeds" role="group" aria-label="Oynatma hızı">
+            <button data-speed=".5" aria-pressed="false">0,5×</button><button data-speed="1" aria-pressed="true">1×</button><button data-speed="2" aria-pressed="false">2×</button><button data-speed="4" aria-pressed="false">4×</button>
+          </div>
+          <button class="compare" id="compare">Karşılaştır</button>
+        </div>
+      </section>
+      <aside class="panel" aria-label="Simülasyon ayarları">
+        <h2>Görev planı</h2>
+        <label class="field" for="scenario">Senaryo</label>
+        <div class="select"><select id="scenario" aria-describedby="summary">
+          <option value="balanced">Dengeli dağıtım</option>
+          <option value="urgent">A bölgesi öncelikli</option>
+          <option value="corridor">Dar geçit</option>
+          <option value="braking">Ani yavaşlama</option>
+        </select><svg><use href="#i-chevron"/></svg></div>
+        <p id="summary"></p>
+        <div class="field" id="size">Robot sayısı</div>
+        <div class="counts" role="group" aria-labelledby="size">
+          <button data-count="12" aria-pressed="false">12</button>
+          <button data-count="36" aria-pressed="true">36</button>
+          <button data-count="64" aria-pressed="false">64</button>
+          <button data-count="100" aria-pressed="false">100</button>
+        </div>
+        <label class="switch"><span>Yaklaşma tepkisi</span><input type="checkbox" role="switch" id="adaptive" checked></label>
+        <p class="hint" id="reaction">Robotlar yaklaşan komşularına göre hızlarını ve yönlerini ayarlar.</p>
+        <div class="zones-title"><h2>Yardım bölgeleri</h2><span id="percent">%0</span></div>
+        <div id="zones"></div>
+      </aside>
+      <section class="metrics panel" aria-label="Simülasyon verileri">
+        <div><svg><use href="#i-flight"/></svg><span>Taşıyıcı</span><strong id="flying">36</strong></div>
+        <div><svg><use href="#i-save"/></svg><span>İnişte</span><strong id="dropping">0</strong></div>
+        <div><svg><use href="#i-hex"/></svg><span>Teslim</span><strong><span id="landed">0</span><small id="outof"> / 36</small></strong></div>
+        <div><svg><use href="#i-distance"/></svg><span>En az aralık</span><strong><span id="distance">32</span><small> br</small></strong></div>
+        <div title="Son denetimin durdurduğu robot adımı sayısı"><svg><use href="#i-pause"/></svg><span>Müdahale</span><strong id="holds">0</strong></div>
+        <div><svg><use href="#i-shield"/></svg><span>Temas</span><strong id="contacts">0</strong></div>
+      </section>
+    </div>
+    <footer><span>2B deney ortamı · 1 br = 1 simülasyon birimi · Temas eşiği 12 br</span><span>Ayar değiştiğinde görev başa döner.</span></footer>
+    <p class="sr-only" id="announce" aria-live="polite"></p>
+    <noscript>Simülasyonu çalıştırmak için JavaScript’i etkinleştir.</noscript>
+  </main>
+  <dialog id="results" aria-labelledby="resultsTitle">
+    <article>
+      <h2 id="resultsTitle">Yaklaşma tepkisini karşılaştır</h2>
+      <p id="conditions"></p>
+      <div id="breakdown" aria-live="polite"></div>
+      <p>İki deney de aynı konum ve görevlerle başlar. Son kontrol her ikisinde de çalışır. Bir müdahale, bir robotun bir zaman adımı boyunca bekletilmesidir.</p>
+      <form method="dialog"><button class="primary">Kapat</button></form>
+    </article>
+  </dialog>
+  <dialog id="guide" aria-labelledby="guideTitle">
+    <button id="guideClose" aria-label="Kapat"><svg><use href="#i-close"/></svg></button>
+    <img alt="İstanbul’da formasyon uçuşu yapan HiveWing robotları ve alçalan HivePod yardım kapsülleri. Konsept çizimi." src="assets/formation.webp">
+    <article>
+      <h2 id="guideTitle">Kovan modeli nasıl çalışıyor?</h2>
+      <p>Her HiveWing bir HivePod taşır. Bir kapsül ancak iniş süresi dolduğunda teslim edilmiş sayılır. Harita ve talepler kurgusaldır.</p>
+      <h3>01 &nbsp; Görev paylaşımı</h3>
+      <p>Arıların verimli kaynaklara daha çok toplayıcı çekmesinden esinlendik. Başlangıçta bölgeler ihtiyaç, öncelik ve uzaklığa göre araç çeker. Planlayıcı her kapsüle benzersiz bir yer ayırır, sonra rotaları kısaltmak için eşleşmeleri gözden geçirir.</p>
+      <h3>02 &nbsp; Yaklaşan komşular</h3>
+      <p>Öndeki arının görüntüsü hızla büyüyorsa aradaki mesafe hızla kapanıyor olabilir. Model, konumlardan ve hızlardan bu büyümeyi tahmin eder. Yakın geçiş öngören robotlar yavaşlar veya yana açılır. Turuncu halkalar tepkiyi gösterir.</p>
+      <h3>03 &nbsp; Ayrı bir son kontrol</h3>
+      <p>Her adımda iki merkezin çizdikleri yollar boyunca birbirine en çok ne kadar yaklaşacağı kontrol edilir. 12 birimlik temas sınırına fazla yaklaşacak hareketler bekletilir. Yaklaşma tepkisini kapatsan da bu kontrol çalışır.</p>
+      <h3>Kendin dene</h3>
+      <p>“Ani yavaşlama” senaryosunu 36 robotla çalıştır. “Karşılaştır” ile aynı görevin iki sonucunu yan yana gör. En küçük mesafeyi, koruma müdahalelerini ve teslimat süresini karşılaştır. Sonuçlar gerçek uçuş güvenliğini göstermez.</p>
+      <div class="sources"><a href="https://pubmed.ncbi.nlm.nih.gov/41953967/" target="_blank" rel="noreferrer">Kovan trafiği ↗</a><a href="https://pubmed.ncbi.nlm.nih.gov/38531412/" target="_blank" rel="noreferrer">Yaklaşma davranışı ↗</a><a href="https://doi.org/10.1007/BF00175101" target="_blank" rel="noreferrer">Görev paylaşımı ↗</a></div>
+    </article>
+  </dialog>
+</body>
+</html>
