@@ -312,7 +312,7 @@
       let flying = false;
       for (const d of s.drones) {
         if (d.state !== 'returning') continue;
-        if (network.travelCost(d,d.home) > 1e-10) { flying = true; continue; }
+        if (d.z>1e-9 || network.travelCost(d,d.home) > 1e-10) { flying = true; continue; }
         d.vx = d.vy = 0;
         d.target = d.slot = d.returnFrom = null;
         op.returns++;

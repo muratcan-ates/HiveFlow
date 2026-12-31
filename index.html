@@ -54,7 +54,7 @@
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v1.1.0</span>
+      <span class="version">v1.2.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -72,6 +72,7 @@
           <label for="drill"><svg aria-hidden="true"><use href="#i-transfer"/></svg>Arıza deneyi</label>
           <div class="select"><select id="drill" aria-describedby="drillHint" autocomplete="off">
             <option value="none">Standart plan</option>
+            <option value="altitude">3B formasyon</option>
             <option value="weather">Değişken hava sahası</option>
             <option value="partition">Kovanlar arası kesinti</option>
             <option value="hub">Kovan arızası</option>
@@ -91,8 +92,9 @@
             <button id="expand" aria-label="Haritayı büyüt" title="Haritayı büyüt" aria-pressed="false"><svg><use href="#i-expand"/></svg></button>
           </div>
           <div id="layerPanel" hidden>
+            <label id="tiltChoice" hidden><input type="checkbox" checked id="tilt">Eğik görünüm</label>
             <label id="radioChoice" hidden><input type="checkbox" checked id="radioLayer">İletişim ağı</label>
-            <label><input type="checkbox" checked id="density">Komşu yoğunluğu</label>
+            <label><input type="checkbox" checked id="density"><span id="densityLabel">Komşu yoğunluğu</span></label>
             <label><input type="checkbox" checked id="routes"><span id="routesLabel">Görev hatları</span></label>
             <label><input type="checkbox" checked id="trails">Uçuş izleri</label>
             <label><input type="checkbox" id="separation">Temas sınırları</label>
@@ -107,6 +109,15 @@
             <span class="relayKey"><i class="successor"></i> Devralan</span>
           </div>
           <div id="tooltip" hidden><strong id="tipName"></strong><div id="tipDetails"></div><div id="tipStops"></div></div>
+        </div>
+        <div id="altimeter" role="group" aria-label="Seyir irtifasına göre uçuştaki robot sayısı" hidden>
+          <span class="levelTitle" title="Yükselen ve alçalan robotlar, planlanan seyir irtifasında sayılır">Seyir irtifası</span>
+          <div id="levelCounts">
+            <span>16 br <b id="level16">0</b></span>
+            <span>32 br <b id="level32">0</b></span>
+            <span>48 br <b id="level48">0</b></span>
+          </div>
+          <span id="altitudeReadout"></span>
         </div>
         <section id="airBar" aria-label="Hava sahası" hidden>
           <strong id="airState" role="status"></strong>
@@ -264,6 +275,15 @@
               <option value="wind">Binalar ve rüzgâr</option>
             </select><svg><use href="#i-chevron"/></svg></div>
           </div>
+          <div id="altitudeChoice" class="policyRow" hidden>
+            <label for="altitude">İrtifa</label>
+            <div class="select"><select id="altitude">
+              <option value="off" selected>2B · Tek düzlem</option>
+              <option value="low">3B · 16 br</option>
+              <option value="layers">3B · Üç katman</option>
+              <option value="adaptive">3B · Akıllı seçim</option>
+            </select><svg><use href="#i-chevron"/></svg></div>
+          </div>
           <div id="operationControls" hidden>
             <div>
               <label for="target">Kapsül hedefi</label>
@@ -314,7 +334,7 @@
         <div><svg><use href="#i-shield"/></svg><span>Temas</span><strong id="contacts">0</strong></div>
       </section>
     </div>
-    <footer><span>2B deney ortamı · 1 br = 1 simülasyon birimi · Temas eşiği 12 br</span><span>Plan ayarlarını değiştirmek görevi başa alır.</span></footer>
+    <footer><span><span id="dimensions">2B</span> deney ortamı · 1 br = 1 simülasyon birimi · Temas eşiği 12 br</span><span>Plan ayarlarını değiştirmek görevi başa alır.</span></footer>
     <p class="sr-only" id="announce" aria-live="polite"></p>
     <noscript>Simülasyonu çalıştırmak için JavaScript’i etkinleştir.</noscript>
   </main>
@@ -338,6 +358,16 @@
               <div><dt>Saha ihlali</dt><dd id="airViolations"></dd></div>
             </dl>
             <p id="airStats"></p>
+            <div id="altitudeReport" hidden>
+              <h3 id="altitudeTitle">İrtifa ve enerji</h3>
+              <dl>
+                <div><dt>En yüksek irtifa</dt><dd id="peakAltitude"></dd></div>
+                <div><dt>Bina üstü geçiş</dt><dd id="overflights"></dd></div>
+                <div><dt>Dikey tüketim</dt><dd id="verticalEnergy"></dd></div>
+              </dl>
+              <p id="verticalStats"></p>
+              <p id="levelStats"></p>
+            </div>
           </section>
           <section id="hubReport" hidden>
             <div id="meshReport" hidden>
@@ -446,6 +476,11 @@
     <article>
       <h2 id="guideTitle">Kovan modeli nasıl çalışıyor?</h2>
       <p>HiveWing taşıyıcıları HivePod kapsüllerini yardım bölgelerine götürür. Bir kapsül ancak iniş süresi dolduğunda teslim edilmiş sayılır. Harita ve talepler kurgusaldır.</p>
+      <h3>3B formasyon</h3>
+      <p><b>Arıza deneyi → 3B formasyon → Başlat</b> ile farklı irtifalarda uçan robotları izle. R1, 18. saniyede kapanır ve 45. saniyede açılır. Uçuş renkleri planlanan seyir irtifasını gösterir. Haritanın altındaki sayılar, yükselme ve alçalma dahil her katmandaki uçuşları sayar. Bir robot seçerek anlık yüksekliğini görebilirsin. <b>Harita katmanları → Eğik görünüm</b> seçimini kaldırarak uçuşu tepeden izle.</p>
+      <p><b>Standart plan</b> içinde önce <b>Hava sahası</b> menüsünden bir ortam seç. <b>İrtifa</b> ile tek düzlemde uçuşu, 16 birimde seyri veya üç katmanı karşılaştır. Çatılardaki sayılar bina yüksekliğini gösterir. 16 birimdeki robot önüne çıkan binaların çevresinden dolaşır. 32 birimde B1’in, 48 birimde hem B1’in hem B2’nin üzerinden geçebilir. B3 tüm katmanları aşar. R1 kapandığında her irtifada geçiş yasaktır.</p>
+      <p><b>Üç katman</b> ve <b>Akıllı seçim</b> aynı 16, 32 ve 48 birimlik irtifaları kullanır. Üç katman, mümkün olan ilk kalkışta en kısa yatay yolu arar. Akıllı seçim, her irtifadaki ilk uygun uçuşu karşılaştırır. Varışa kadar geçen süreyle harcanan pili doldurma süresinin toplamı en düşük olan uçuşu seçer. Şarj sırasını bu hesaba katmaz.</p>
+      <p>Yükselme ve alçalma hızı saniyede 16 birimdir. Robot 12 birim yükseldiğinde veya 48 birim alçaldığında bir pil puanı harcar. Yatay uçuşta her 16 birim irtifa tüketimi %2 artırır. <b>Görevler</b> ekranında tüm filonun dikey uçuş maliyetini ve bina üstü geçişlerini görebilirsin. Arıza halinde kapsül robotun son konumunda ve irtifasında bekler.</p>
       <h3>01 &nbsp; Sürekli operasyon</h3>
       <p>Başlangıç planında <b>36 robot için 100 kapsül</b> var. Üç keşif robotu bölgeleri tararken 33 taşıyıcı üç kovanda hazırlanır. Taşıyıcılar teslimattan sonra açık bir kovana döner, şarj olur ve yeni kapsül alabilir. Son teslimden sonra taşıyıcıların dönüş ve dolum süreci de izlenir.</p>
       <h3>Üç kovanla çalışma</h3>

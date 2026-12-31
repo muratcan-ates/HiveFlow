@@ -8,7 +8,7 @@
     ? require('./auction.js') : globalThis.HiveAuction;
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   const airborne = d => d.state === 'flight' || d.state === 'drop';
-  const point = ({x, y}) => ({x, y});
+  const point = ({x, y, z}) => z == null ? {x,y} : {x,y,z};
   const taskOf = (s, id) => s.tasks[id - 1];
 
   function plan(start, slots) {
@@ -102,6 +102,7 @@
     const released = d.taskId === null ? [...d.queue] : [d.taskId, ...d.queue];
     Object.assign(d, { state, taskId:null, leg:null, vx:0, vy:0, progress:0,
       held:false, heldBy:null, avoiding:false, neighbors:0, density:0 });
+    if (s.airspace?.altitude) d.vz = 0;
     d.queue.length = 0;
     for (const taskId of released) release(s, taskOf(s, taskId), d);
   }

@@ -35,16 +35,17 @@
   ];
   const GATE = { x: 475, top: 215, bottom: 385 };
   const clamp = (x, low, high) => Math.min(high, Math.max(low, x));
-  const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+  const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + ((a.z ?? 0)-(b.z ?? 0)) ** 2;
 
   // Closest center separation during one step, including a possible midpoint
   // crossing. da and db are displacements, not velocities.
   function sweptDistance2(a, b, da, db) {
     const x = a.x - b.x, y = a.y - b.y;
     const u = da.x - db.x, v = da.y - db.y;
-    const speed2 = u * u + v * v;
-    const t = speed2 ? clamp(-(x * u + y * v) / speed2, 0, 1) : 0;
-    return (x + t * u) ** 2 + (y + t * v) ** 2;
+    const z = (a.z ?? 0)-(b.z ?? 0), w = (da.z ?? 0)-(db.z ?? 0);
+    const speed2 = u * u + v * v + w * w;
+    const t = speed2 ? clamp(-(x * u + y * v + z * w) / speed2, 0, 1) : 0;
+    return (x + t * u) ** 2 + (y + t * v) ** 2 + (z + t * w) ** 2;
   }
 
   // Fill successive radial shells on a triangular lattice. Leave the center
@@ -383,7 +384,8 @@
         return;
       }
       if (s.airspace && active(d)) {
-        s.airspace.distance += Math.hypot(m.x,m.y);
+        s.airspace.distance += Math.hypot(m.x,m.y)+Math.abs(m.z ?? 0);
+        if (s.airspace.altitude) traffic.recordAltitude(s,d,m);
         s.airspace.energy += charge-d.battery;
       }
       d.heldBy = m.heldBy ?? null;
@@ -395,6 +397,10 @@
       }
       if (m.avoiding && !d.avoiding) s.stats.avoidances++;
       d.avoiding = m.avoiding;
+      if (s.airspace?.altitude) {
+        d.z += m.z;
+        d.vz = m.z / DT;
+      }
       d.x += m.x;
       d.y += m.y;
       d.vx = m.x / DT;
@@ -449,17 +455,21 @@
   // runs. Defaults are fixed so an unrelated control cannot change a drill.
   function create(options = {}) {
     const { drill = 'none' } = options;
-    if (!['none','handover','scout','hub','partition','weather'].includes(drill)) throw new RangeError('Unknown drill');
+    if (!['none','handover','scout','hub','partition','weather','altitude'].includes(drill)) throw new RangeError('Unknown drill');
     const { count = 36, scenario = 'balanced', adaptive, mode:requestedMode,
       densityOverride = null, autoFail = true, autoOutage = true,
-      policy = 'dance', environment = 'off', autoSurge = true, target = 100, ports = 12, hiveMode = 'single',
-      power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : ['hub','partition','weather'].includes(drill) ? {
-        environment:drill === 'weather' ? 'wind' : 'off',
+      policy = 'dance', environment = 'off', altitude = 'off', autoSurge = true, target = 100, ports = 12, hiveMode = 'single',
+      power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : ['hub','partition','weather','altitude'].includes(drill) ? {
+        environment:drill === 'weather' || drill === 'altitude' ? 'wind' : 'off',
+        altitude:drill === 'altitude' ? 'layers' : 'off',
         scenario:'continuous', hiveMode:'smart', policy:'fairDance', autoFail:drill === 'partition',
       } : {
         scenario:'continuous', count:12, power:'full', autoFail:drill === 'handover',
         autoOutage:false, autoSurge:false,
       };
+    if (!['off','low','layers','adaptive'].includes(altitude) || (altitude !== 'off' && environment === 'off')) {
+      throw new RangeError('Altitude requires an active airspace and a valid layer policy');
+    }
     if (environment !== 'off' && (scenario !== 'continuous' || !['clear','urban','wind'].includes(environment))) {
       throw new RangeError('Airspace controls require continuous service and a valid environment');
     }
@@ -526,6 +536,7 @@
           tick(s, frames, controls, survey, moves, remainder < DT - 1e-10);
           if (s.airspace) traffic.prepare(s);
           if (drill === 'weather' && (s.time === 17 || s.time === 55)) s.setRestriction(s.time === 17);
+          if (drill === 'altitude' && (s.time === 18 || s.time === 45)) s.setRestriction(s.time === 18);
           if (drill === 'partition' && (s.time === 12 || s.time === 150)) s.setPartition(s.time === 12);
           // A manual split may exhaust all local work. Stop here instead
           // of consuming the remaining batch or timing out during the pause.
@@ -568,7 +579,7 @@
       }
       if (connected) network.attach(s, power, autoOutage);
       if (s.operation) operation.prepare(s);
-      if (environment !== 'off') traffic.attach(s,environment);
+      if (environment !== 'off') traffic.attach(s,environment,altitude);
       if (scenario === 'recharge') charging.attach(s);
       s.fail = id => {
         if (!relay.fail(s, id)) return false;

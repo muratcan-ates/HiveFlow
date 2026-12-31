@@ -1,10 +1,30 @@
 # HiveFlow
 
-**Yardım ihtiyacı uçuş sırasında değişirse sürü hangi bölgeye öncelik verir?** HiveFlow, arıların bilgi paylaşımından esinlenen bir 2B afet yardımı simülasyonudur. **HiveWing** robotları bölgeleri tarar, ihtiyaçları bildirir ve **HivePod** kapsüllerini sağlık malzemesi, içme suyu veya gıda bekleyen bölgelere götürür.
+**Yardım ihtiyacı uçuş sırasında değişirse sürü hangi bölgeye öncelik verir?** HiveFlow, arıların bilgi paylaşımından esinlenen bir afet yardımı simülasyonudur. **HiveWing** robotları bölgeleri tarar, ihtiyaçları bildirir ve **HivePod** kapsüllerini sağlık malzemesi, içme suyu veya gıda bekleyen bölgelere götürür.
 
 ![İstanbul üzerinde V düzeninde uçan HiveWing robotları ve kurtarma ekiplerinin yanına inen HivePod kapsülleri. Konsept görseli.](assets/formation.webp)
 
-*Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında, tek düzlemde hareket eden robotları kullanıyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
+*Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında hem tek düzlemde hem üç irtifa katmanında uçuşları gösteriyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
+
+## 1.2 · Üç boyutlu uçuş ve akıllı irtifa seçimi
+
+**Bir binayı dolaşmak mı, üzerinden geçmek mi daha hızlı?** Robotlar 16, 32 veya 48 birimde uçabilir. B1 ve B2’nin üzerinden geçmek mümkün. B3’ün etrafından dolaşmaları gerekiyor. Uçuşa kapalı R1 bölgesi her katta geçerli.
+
+1. Tarayıcıda `index.html` dosyasını aç. **Arıza deneyi → 3B formasyon → Başlat** ile 36 robotlu uçuşu izle.
+2. 22–25. saniye civarında bir robot seç. Canlı irtifasını, renkli rotasını ve zemindeki izdüşümünü incele. **Harita katmanları → Eğik görünüm** seçimini kapatıp aynı anı üstten gör.
+3. **Sonuca git → Görevler** ile raporu aç. Hazır deneyde 100 kapsül teslim edilir. Robotlar 39 kez binaların üzerinden geçer. R1 kapanıp açılınca toplam 9 rota değişir.
+
+| 100 robot, 1.000 kapsül, R1 18–45 sn arasında kapalı | Son teslim | Operasyon sonu | Toplam pil |
+|---|---:|---:|---:|
+| Sabit 16 birim | 829,83 sn | 871,23 sn | 33.462,69 puan |
+| Üç katman | 870,07 sn | 919,60 sn | 35.711,90 puan |
+| Akıllı seçim | 803,27 sn | 846,97 sn | 33.250,47 puan |
+
+**Akıllı seçim** her yükseklikte varış zamanını ve kullanılan pili doldurma süresini birlikte değerlendirir. Bu deneyde üç katmanda ilk müsait kalkışa göre %7,9 daha erken bitti ve %6,9 daha az pil harcadı. 36 robotta ise sabit 16 birim aynı sürede daha az pil harcadı.
+
+Kendi denemeni **Standart plan → Sürekli operasyon → Hava sahası → Binalar ve rüzgâr → İrtifa** ile kurabilirsin. Önceki deneyler varsayılan olarak 2B çalışır.
+
+[İrtifa modeli, arıza sırasında görev devri ve 12 karşılaştırma](docs/irtifa.md)
 
 ## 1.1 · Uçuş sırasında bir bölge kapanırsa
 
@@ -219,6 +239,7 @@ HTML, CSS ve JavaScript ile çalışır. Test ve derleme için Node.js 20 veya �
 
 ```sh
 node --test
+node scripts/altitude-sweep.js
 node scripts/airspace-sweep.js
 node scripts/partition-sweep.js
 node scripts/hive-sweep.js
@@ -237,6 +258,7 @@ node scripts/build.js
 ```
 
 - Testler görev paylaşımını, yoğunluk ölçümünü, fren sonrası toparlanmayı ve teslimatları kontrol eder. 48 referans koşusunda iki adım arasındaki en küçük mesafe bağımsız olarak da hesaplanır.
+- İrtifa taraması sabit 16 birimi, üç katmanı ve akıllı seçimi iki filo ve iki R1 takvimiyle karşılaştırır. 12 koşuda 6.600 teslimat tamamlandı. Temas veya saha ihlali kaydedilmedi.
 - Hava sahası taramasında iki filo ve dört koşul karşılaştırılır. Sekiz koşuda 4.400 farklı teslimat kaydı doğrulandı. Simülatör temas veya engel ihlali kaydetmedi.
 - Kovanlar arası iletişim taraması, bağlı çalışma ile üç kesinti düzenini karşılaştırır. 12 koşuda 8.400 teslimat tamamlandı. Çift teslim veya temas adımı görülmedi.
 - Çoklu kovan taraması aynı toplam kapasiteyle iki dönüş kuralını ve K2 kesintisini sınar. 13 koşuda 10.300 teslimat ve sıfır temas adımı kaydedildi. Her görev kimliği kendi koşusunda yalnızca bir kez teslim edildi.

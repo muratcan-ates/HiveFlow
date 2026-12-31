@@ -31,6 +31,44 @@ function flightMap(canvas, controls) {
   let sampled = -1;
   let focused = null;
   let mobile = false;
+  let tilted = false;
+  const flightColors = {16:'#57edc5',32:'#72bcff',48:'#e2acff'};
+  const levelColor = d => controls.density.checked && flightColors[d.itinerary?.level];
+
+  // Oblique projection: ground features keep their map coordinates. Only z
+  // moves an object above its footprint. The canvas transform compresses
+  // the ground vertically, leaving room for high flights in the north.
+  const pitch = .84, horizon = 78;
+  const project = p => tilted && p.z ? {x:p.x-.46*p.z,y:p.y-1.32*p.z} : p;
+
+  function drawGround() {
+    if (tilted) {
+      ctx.translate(0,horizon);
+      ctx.scale(1,pitch);
+      // Extend the decorative atlas just beyond the simulation bounds.
+      ctx.save();
+      ctx.scale(1,-1);
+      ctx.drawImage(base,0,0,1000*scale,100*scale,0,0,1000,100);
+      ctx.drawImage(base,0,560*scale,1000*scale,40*scale,0,-640,1000,40);
+      ctx.restore();
+    }
+    ctx.drawImage(base,0,0,1000,600);
+    if (!tilted) return;
+    const haze = ctx.createLinearGradient(0,-95,0,630);
+    haze.addColorStop(0,'#061326');
+    haze.addColorStop(.19,'#0a234230');
+    haze.addColorStop(.50,'#0a234200');
+    haze.addColorStop(.85,'#08192b0a');
+    haze.addColorStop(1,'#071326da');
+    ctx.fillStyle = haze;
+    ctx.fillRect(0,-95,1000,725);
+    ctx.beginPath();
+    for (let x=0;x<=1000;x+=100) { ctx.moveTo(x,0); ctx.lineTo(x,600); }
+    for (let y=0;y<=600;y+=100) { ctx.moveTo(0,y); ctx.lineTo(1000,y); }
+    ctx.strokeStyle = '#a8d3ff13';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
 
   function disk(x, y, r, fill, stroke, width = 1) {
     ctx.beginPath();
@@ -196,11 +234,9 @@ function flightMap(canvas, controls) {
     ctx.restore();
   }
 
-  function drawAirspace(s, selectedId) {
-    const air = s.airspace;
-    ctx.save();
-    // Roof, parapet and windows all stay inside the actual footprint.
-    for (const { x, y, w, h } of air.buildings) {
+  function drawBuilding({x,y,w,h,height,id},altitude,overflight) {
+    if (!altitude) {
+      // In the original flat view all detail stays inside the footprint.
       ctx.fillStyle = '#030d1fac';
       ctx.fillRect(x+5,y+6,w,h);
       ctx.fillStyle = '#354a65';
@@ -213,11 +249,64 @@ function flightMap(canvas, controls) {
       ctx.strokeRect(x+6,y+6,w-16,h-21);
       ctx.fillStyle = '#b6cadc';
       for (let i=6; i<w-6; i+=9) ctx.fillRect(x+i,y+h-7,5,3);
+      return;
     }
+    const roof = project({x,y,z:height});
+    const dx = roof.x-x, dy = roof.y-y;
+    if (tilted) {
+      // Two visible walls, with windows on the same inclined axes.
+      ctx.fillStyle = '#0209189c';
+      ctx.fillRect(x-dx*.45,y-dy*.24,w,h);
+      function facade(right) {
+        ctx.save();
+        if (right) ctx.transform(0,1,-dx/height,-dy/height,roof.x+w,roof.y);
+        else ctx.transform(1,0,-dx/height,-dy/height,roof.x,roof.y+h);
+        const length = right ? h : w;
+        ctx.fillStyle = right ? '#1a334e' : '#365371';
+        ctx.fillRect(0,0,length,height);
+        ctx.strokeStyle = '#8faeca';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(0,0,length,height);
+        for (let i=4;i<length-4;i+=8) for (let j=5;j<height-3;j+=8) {
+          ctx.fillStyle = (i+j)%24===1 ? '#ffda88' : right ? '#507ba0' : '#8ab0c8';
+          ctx.fillRect(i,j,4,3);
+        }
+        ctx.restore();
+      }
+      facade(true);
+      facade(false);
+    }
+    const accent = overflight ? levelColor(overflight) || gold : null;
+    ctx.fillStyle = accent || '#537692';
+    ctx.fillRect(roof.x,roof.y,w,h);
+    ctx.strokeStyle = accent || '#b2cde2';
+    ctx.lineWidth = accent ? 3 : 2;
+    ctx.strokeRect(roof.x,roof.y,w,h);
+    ctx.fillStyle = '#10263c';
+    ctx.fillRect(roof.x+4,roof.y+4,w-8,h-8);
+    const center = roof.x+w/2;
+    label(id,center,roof.y+15,accent || '#a7cee9',mobile ? 18 : 15);
+    label(String(height),center,roof.y+h-19,'#e0eeff',mobile ? 23 : 20);
+  }
 
+  function drawRestriction(air) {
     const {x,y,w,h,id} = air.restriction;
     const mid = x+w/2, cy = y+h/2;
     const color = air.closed ? '#ff8e8a' : '#75ecc7';
+    if (air.closed && tilted) {
+      // A vertically dashed fence across all selectable flight levels.
+      const z = Math.max(...air.levels)+8;
+      const top = project({x,y,z});
+      ctx.setLineDash([6,5]);
+      for (const px of [x,x+w]) for (const py of [y,y+h]) {
+        const p = {x:px,y:py,z};
+        line([p,project(p)],color,2);
+      }
+      ctx.strokeStyle = color+'ab';
+      ctx.lineWidth = 1.8;
+      ctx.strokeRect(top.x,top.y,w,h);
+      ctx.setLineDash([]);
+    }
     ctx.fillStyle = air.closed ? '#752d45b8' : '#57e6bc0e';
     ctx.fillRect(x,y,w,h);
     if (air.closed) {
@@ -239,23 +328,71 @@ function flightMap(canvas, controls) {
     ctx.fillStyle = dark;
     ctx.fillRect(x+3,y+5,w-6,24);
     label(id,mid,y+16,color,mobile ? 22 : 17);
+  }
+
+  function drawShadow(d,highlight,buildings) {
+    if (!d.z || d.staged || d.state==='failed') return;
+    const tip = project(d);
+    const color = levelColor(d) || gold;
+    // The vertical reference ends at the first surface beneath the aircraft.
+    const roof = buildings.find(b=>above(d,b));
+    const foot = roof ? project({x:d.x,y:d.y,z:roof.height}) : d;
+    ctx.beginPath();
+    ctx.ellipse(foot.x,foot.y,highlight ? 11 : 7,highlight ? 6 : 4,0,0,Math.PI*2);
+    ctx.fillStyle = '#040b18bb';
+    ctx.fill();
+    ctx.strokeStyle = color+(highlight ? 'ee' : '70');
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    line([foot,tip],color+(highlight ? 'ef' : '79'),highlight ? 2.5 : 1.5);
+  }
+
+  function above(d,b) {
+    return d.z>b.height && d.x>b.x && d.x<b.x+b.w && d.y>b.y && d.y<b.y+b.h && d.state!=='failed';
+  }
+
+  function drawAirspace(s, selectedId) {
+    const air = s.airspace;
+    ctx.save();
+    drawRestriction(air);
+    const chosenId = focused || selectedId;
+    const selected = s.drones.find(d=>d.id===chosenId);
+    // Keep the ground trace behind the buildings. The raised route is
+    // drawn on top so it remains readable even behind an opaque tower.
+    if (tilted && controls.routes.checked && selected?.path?.length) {
+      line([selected,...selected.path],'#c1e2ff48',2.8);
+    }
+    for (const b of air.buildings) drawBuilding(b,air.altitude,
+      air.altitude && s.drones.find(d=>above(d,b)));
+    if (tilted) for (const d of s.drones) drawShadow(d,d.id===chosenId,air.buildings);
 
     if (controls.routes.checked) {
       // Scheduled legs are still on the ground. De-emphasize other flights
       // only if the highlighted robot has a route of its own.
       const flights = s.drones.filter(d => d.path?.length &&
         (d.state === 'flight' || d.state === 'scouting' || d.state === 'returning'));
-      const chosen = flights.find(d => d.id === (focused || selectedId));
+      const chosen = flights.find(d => d.id === chosenId);
       const drawPath = d => {
         const bright = d === chosen;
-        const tint = d.state === 'returning' ? gold : d.leg === 'pickup' ? assigned : colors[d.target] || '#9bdfff';
-        const points = [d,...d.path];
+        const tint = (air.altitude && levelColor(d)) ||
+          (d.state === 'returning' ? gold : d.leg === 'pickup' ? assigned : colors[d.target] || '#9bdfff');
+        const points = [d,...d.path].map(project);
         ctx.globalAlpha = bright ? 1 : chosen ? .17 : flights.length > 6 ? .45 : .85;
         if (bright) line(points,dark,7);
         ctx.setLineDash([9,6]);
         line(points,tint,bright ? 4 : mobile ? 3 : 2);
         ctx.setLineDash([]);
-        for (const p of d.path.slice(0,-1)) disk(p.x,p.y,bright ? 5 : 3,dark,tint,2);
+        if (bright || !air.altitude || flights.length<=6) {
+          for (let i=1;i<points.length-1;i++) {
+            const p = points[i];
+            if (bright && tilted) {
+              const foot = d.path[i-1];
+              line([foot,p],tint+'93',1.8);
+              disk(foot.x,foot.y,3,dark,tint,1.8);
+            }
+            disk(p.x,p.y,bright ? 5 : 3,dark,tint,2);
+          }
+        }
       };
       for (const d of flights) if (d !== chosen && !d.staged) drawPath(d);
       if (chosen) drawPath(chosen);
@@ -462,7 +599,7 @@ function flightMap(canvas, controls) {
   // through the relays, not every possible pair within radio range.
   function drawNetwork(s, selectedId, dockVisible) {
     const net = s.net;
-    const node = id => id > 0 ? s.drones[id-1] : net.stations[-id];
+    const node = id => id > 0 ? project(s.drones[id-1]) : net.stations[-id];
     const visible = id => {
       const hubId = id <= 0 && node(id).hubId;
       if (hubId) return s.hubs[hubId-1].online;
@@ -505,7 +642,7 @@ function flightMap(canvas, controls) {
     ctx.save();
     for (const d of s.drones) {
       if (d.state === 'failed') continue;
-      const { x,y } = d;
+      const { x,y } = project(d);
       const selected = d.id === selectedId || d.id === focused;
       if (!s.operation && atDock(d) && d.state !== 'charging' && !selected) continue;
       if (d.muted) {
@@ -568,7 +705,8 @@ function flightMap(canvas, controls) {
     for (const t of s.tasks) {
       if (!t.pickup) continue;
       ctx.save();
-      ctx.translate(t.pickup.x,t.pickup.y);
+      const p = project(t.pickup);
+      ctx.translate(p.x,p.y);
       ctx.rotate(Math.PI/4);
       ctx.fillStyle = '#ffa26533';
       ctx.strokeStyle = warning;
@@ -578,7 +716,7 @@ function flightMap(canvas, controls) {
       ctx.restore();
     }
     for (const d of s.drones) {
-      const { x, y } = d;
+      const { x, y } = project(d);
       if (d.state === 'failed') {
         disk(x,y,8,dark);
         line([{x:x-5,y:y-5},{x:x+5,y:y+5}],'#ff777d',3.4);
@@ -657,13 +795,16 @@ function flightMap(canvas, controls) {
     if (s.tasks && (d.state === 'failed' || d.state === 'done')) return;
     if (d.state === 'staged' || d.state === 'waiting' || d.state === 'charging') return;
     ctx.save();
-    const {x,y,state} = d;
+    const {x,y} = project(d);
+    const {state} = d;
     const scouting = state === 'scouting';
     const flying = state === 'flight' || state === 'returning' || scouting;
-    const tint = controls.density.checked && !scouting && state !== 'returning' ? spectrum[Math.round(20*d.density)] : gold;
+    const tint = s.airspace?.altitude ? levelColor(d) || gold :
+      controls.density.checked && !scouting && state !== 'returning' ? spectrum[Math.round(20*d.density)] : gold;
     if (flying && controls.trails.checked) {
       ctx.globalAlpha = .4;
-      line(trails.get(d.id), tint, 1.6);
+      const tail = trails.get(d.id);
+      line(tilted ? tail.map(project) : tail, tint, tilted ? 2.6 : 1.6);
       ctx.globalAlpha = 1;
     }
     if (state !== 'done' && controls.separation.checked) {
@@ -688,8 +829,8 @@ function flightMap(canvas, controls) {
     } else {
       if (d.held) disk(x,y,10,'#ff727e55','#ff727e',2.5);
       ctx.translate(x,y);
-      const goal = d.path?.[0] || (state === 'returning' ? d.home || s.hive : d.slot);
-      ctx.rotate(d.vx || d.vy ? Math.atan2(d.vy,d.vx) : Math.atan2(goal.y-y,goal.x-x));
+      const goal = d.path?.find(p=>p.x!==d.x || p.y!==d.y) || (state === 'returning' ? d.home || s.hive : d.slot);
+      ctx.rotate(d.vx || d.vy ? Math.atan2(d.vy,d.vx) : Math.atan2(goal.y-d.y,goal.x-d.x));
       if (scouting) disk(0,0,mobile ? 24 : 19,dark,gold,2.5);
       const size = scouting ? (mobile ? 1.65 : 1.3) :
         controls.separation.checked ? .43 : (s.drones.length > 50 ? .74 : 1);
@@ -706,13 +847,15 @@ function flightMap(canvas, controls) {
 
   function draw(s, selectedId) {
     mobile = canvas.getBoundingClientRect().width < 650;
+    tilted = s.airspace?.altitude && controls.tilt?.checked !== false;
     if (s !== currentRun || s.time < sampled) {
       currentRun = s;
       trails.clear();
-      for (const d of s.drones) trails.set(d.id,[{x:d.x,y:d.y,time:s.time}]);
+      for (const d of s.drones) trails.set(d.id,[{x:d.x,y:d.y,z:d.z,time:s.time}]);
       sampled = 0;
     }
-    ctx.drawImage(base,0,0,1000,600);
+    if (tilted) ctx.save();
+    drawGround();
     if (s.corridor) drawGate(s);
     if (s.time - sampled >= .08) {
       const blocks = s.airspace?.closed ? s.airspace.restricted : s.airspace?.buildings;
@@ -720,8 +863,11 @@ function flightMap(canvas, controls) {
         const history = trails.get(d.id);
         // At high playback speeds a frame may skip a bend. Never draw
         // the shortcut between samples if it crosses a blocked footprint.
-        if (blocks && !HiveAirspace.clear(history.at(-1),d,blocks)) history.length = 0;
-        history.push({x:d.x,y:d.y,time:s.time});
+        if (blocks) {
+          const clear = s.airspace.altitude ? HiveAirspace.clear3D : HiveAirspace.clear;
+          if (!clear(history.at(-1),d,blocks)) history.length = 0;
+        }
+        history.push({x:d.x,y:d.y,z:d.z,time:s.time});
         // A single rendered frame at high speed may cover several seconds.
         // Never connect an old outbound path to a new return or a later trip.
         if (s.operation && d.state !== 'scouting') {
@@ -750,8 +896,15 @@ function flightMap(canvas, controls) {
     if (s.tasks && !s.airspace) relayRoutes(s);
     if ((s.charging || s.operation) && !s.airspace && controls.routes.checked) drawReturns(s,selectedId);
     // Monitoring scouts stay visible between drops at reused landing pads.
-    for (const d of s.drones) if (!s.operation || d.state !== 'watch') drawUnit(s,d);
-    if (s.operation) for (const d of s.drones) if (d.state === 'watch') drawUnit(s,d);
+    if (s.airspace?.altitude) {
+      // Higher symbols and the selected aircraft stay legible over busy pads.
+      const chosen = focused || selectedId;
+      const depth = d => d.id===chosen ? Infinity : d.z || (d.state==='watch' ? 1 : 0);
+      for (const d of s.drones.slice().sort((a,b)=>depth(a)-depth(b))) drawUnit(s,d);
+    } else {
+      for (const d of s.drones) if (!s.operation || d.state !== 'watch') drawUnit(s,d);
+      if (s.operation) for (const d of s.drones) if (d.state === 'watch') drawUnit(s,d);
+    }
     if (s.tasks) relayMarkers(s, selectedId);
     if (dockVisible) drawDock(s, ready);
     if (radio) drawRadioStatus(s, selectedId);
@@ -768,14 +921,16 @@ function flightMap(canvas, controls) {
     if (focused) {
       const d = s.drones.find(d => d.id === focused);
       if (d) {
+        const p = project(d);
         if (!d.staged && (d.state === 'flight' || d.state === 'drop' || d.state === 'returning')) {
           ctx.setLineDash([4,4]);
-          disk(d.x,d.y,HiveEngine.SENSE,'#ffffff09','#e4f5ffcc',1.5);
+          disk(p.x,p.y,HiveEngine.SENSE,'#ffffff09','#e4f5ffcc',1.5);
           ctx.setLineDash([]);
         }
-        disk(d.x,d.y,13,null,'white',2);
+        disk(p.x,p.y,13,null,'white',2);
       }
     }
+    if (tilted) ctx.restore();
   }
 
   function locate(s, e) {
@@ -786,7 +941,8 @@ function flightMap(canvas, controls) {
     let nearest = null, best = mobile ? 23 : 15;
     let selectable = false;
     for (const d of s.drones) {
-      const dist = Math.hypot(d.x-x, d.y-y);
+      const p = project(d);
+      const dist = Math.hypot(p.x-x, (tilted ? horizon+pitch*p.y : p.y)-y);
       const live = d.state === 'flight' || d.state === 'drop' || Boolean(d.queue?.length) ||
         (s.net && d.state !== 'failed');
       const onDock = d.state === 'charging' && nearest && dist === best;

@@ -36,7 +36,8 @@
     fixed: 'Yaklaşan komşuların itme etkileri önceki sürümdeki gibi toplanır.',
     off: 'Komşuya tepki kapalı. Son mesafe kontrolü çalışmaya devam eder.',
   };
-  const layers = { radio: $('radioLayer'), density: $('density'), routes: $('routes'), trails: $('trails'), separation: $('separation') };
+  const layers = { radio: $('radioLayer'), density: $('density'), routes: $('routes'), trails: $('trails'),
+    separation: $('separation'), tilt: $('tilt') };
   const map = flightMap($('map'), layers);
   const theatre = document.querySelector('.theatre');
   let s, speed = 1, playing = false, previous = 0, frame = 0;
@@ -78,6 +79,7 @@
       options.ports = Number($('ports').value);
       options.hiveMode = $('hiveMode').value;
       options.environment = $('environment').value;
+      options.altitude = options.environment === 'off' ? 'off' : $('altitude').value;
       options.drill = $('drill').value;
     }
     return options;
@@ -97,6 +99,7 @@
     $('ports').value = plan.ports;
     $('hiveMode').value = plan.hiveMode;
     $('environment').value = plan.environment ?? 'off';
+    $('altitude').value = plan.altitude ?? 'off';
     $('autoFail').checked = plan.autoFail;
     $('autoBlackout').checked = plan.autoOutage;
     $('autoSurge').checked = plan.autoSurge;
@@ -110,9 +113,10 @@
     } else {
       // Keep the original controls when switching directly between drills.
       previousPlan ??= settings();
-      applyPlan(['hub','partition','weather'].includes(drill) ? {
+      applyPlan(['hub','partition','weather','altitude'].includes(drill) ? {
         count:36, mode:'density', policy:'fairDance', power:'mixed', target:100, ports:12,
-        environment:drill === 'weather' ? 'wind' : 'off',
+        environment:['weather','altitude'].includes(drill) ? 'wind' : 'off',
+        altitude:drill === 'altitude' ? 'layers' : 'off',
         hiveMode:'smart', autoFail:drill === 'partition', autoOutage:true, autoSurge:true,
       } : { count:12, mode:'density', policy:'dance', power:'full', target:100, ports:12, hiveMode:'single',
         autoFail:drill === 'handover', autoOutage:false, autoSurge:false });
@@ -207,6 +211,8 @@
       case 'zoneRejected': return ['R1 değişikliği uygulanamadı',airErrors[e.reason]];
       case 'hubRejected': return [hub + ' kapatılamadı',airErrors[e.reason]];
       case 'rerouted': return [unit(e.robotId) + ' rotasını değiştirdi','Kalan yol ' + decimal(e.amount) + ' br'];
+      case 'overflight': return [unit(e.robotId) + ' bina üzerinden geçti',
+        e.buildingId + ' · İrtifa ' + e.level + ' br · Çatıdan yükseklik ' + (e.level-e.height) + ' br'];
       case 'wind': return ['Rüzgâr değişti',windInfo(e)];
       case 'split': return ['Kovanlar arası bağlantı kesildi',e.amount + ' ortak görev · Kovanlar yerel çalışıyor'];
       case 'merged': return ['Kovan kayıtları eşitlendi',e.amount + ' görev güncellendi · Bağlantı kuruldu'];
@@ -369,9 +375,13 @@
     if (s.drill === 'hub' && s.time < 15 && !s.finished && s.hubs[1].online) {
       return ['K2 için arıza planlandı','15. sn’de yükleme kesilir. 105. sn’de K2 yeniden açılır.'];
     }
-    if (s.drill === 'weather' && !s.finished && s.time < 55) {
-      if (s.airspace.closed) return ['R1 uçuşa kapalı','55. sn’de alan yeniden açılır.'];
-      if (s.time < 17) return ['R1 uçuşa açık','17–55. sn arasında kısıtlama planlandı.'];
+    if ((s.drill === 'weather' || s.drill === 'altitude') && !s.finished) {
+      const [start,end] = s.drill === 'altitude' ? [18,45] : [17,55];
+      if (s.airspace.closed && s.time < end) return ['R1 uçuşa kapalı',end + '. sn’de alan yeniden açılır.'];
+      if (s.drill === 'altitude' && !s.time) {
+        return ['Üç irtifada uçuş','Bir robot seç ve yükselişini izle. R1, ' + start + '. sn’de kapanır.'];
+      }
+      if (s.time < start) return ['R1 uçuşa açık',start + '–' + end + '. sn arasında kısıtlama planlandı.'];
     }
     if (pending) {
       const candidate = reservations.keys().next().value;
@@ -393,7 +403,7 @@
       if (s.drill === 'hub' && s.time >= 105) {
         return ['K2 tekrar açık','Görevler ekranında kovan arızalarını inceleyebilirsin.'];
       }
-      if (!s.time && !s.airspace) return ['Üç kovan hazır','Bir kovanı kapatarak sürünün tepkisini izle.'];
+      if (!s.time && !s.airspace) return ['Üç kovan hazır','İrtifaları görmek için 3B formasyon deneyini seç.'];
     }
     if (watch.last?.type === 'resumed') {
       return [unit(watch.last.robotId) + ' yeniden taşıyıcı',
@@ -410,6 +420,13 @@
     }
     if (s.drill === 'handover') {
       return ['Başlangıçta yedi radyo kapalı','20. sn’de bir taşıyıcı arızalanır. Görevi kimin aldığını izle.'];
+    }
+    if (s.airspace?.altitude) {
+      const a = s.airspace;
+      const hint = a.altitude === 'adaptive' ? 'Varış ve şarj süresine göre irtifa seçilir.' :
+        a.altitude === 'layers' ? 'İlk uygun kalkışta en kısa yatay yol aranır.' : 'Tüm uçuşlarda seyir irtifası 16 birimdir.';
+      return [s.finished ? 'Operasyon tamamlandı' : $('altitude').selectedOptions[0].textContent,
+        s.time ? 'En yüksek irtifa ' + height(a.peakAltitude) + ' · Dikey uçuş ' + decimal(a.verticalEnergy) + ' puan' : hint];
     }
     if (s.finished) return ['Operasyon tamamlandı','Kayıtları Görevler ekranında inceleyebilirsin.'];
     if (s.airspace) return [$('environment').selectedOptions[0].textContent,
@@ -473,6 +490,43 @@
     }
   }
 
+  const height = z => z.toFixed(1).replace(/\.0$/,'').replace('.',',') + ' br';
+  const levelHint = d => 'İrtifa ' + height(d.z) + (d.itinerary?.level ? ' · Seyir ' + d.itinerary.level + ' br' : '');
+
+  function describeMap() {
+    const angle = s.airspace?.altitude && layers.tilt.checked ? 'eğik' : 'üstten';
+    $('map').setAttribute('aria-label','Kovandan A, B ve C bölgelerine uçan robotların ' + angle +
+      ' temsili görünümü. Anlık veriler haritanın altında ve görev panelinde.');
+  }
+
+  function setupAltitude() {
+    const enabled = Boolean(s.airspace?.altitude);
+    theatre.classList.toggle('altitude',enabled);
+    $('altitudeChoice').hidden = !s.airspace;
+    for (const id of ['tiltChoice','altimeter','altitudeReport']) $(id).hidden = !enabled;
+    text('dimensions',enabled ? '3B' : '2B');
+    text('densityLabel',enabled ? 'İrtifa renkleri' : 'Komşu yoğunluğu');
+    if (enabled) {
+      for (const z of [16,32,48]) $('level'+z).parentElement.hidden = !s.airspace.levels.includes(z);
+    }
+    describeMap();
+  }
+
+  // Colour and count a flight by its assigned cruise level, including vertical
+  // movement. A selected robot's readout always shows its actual height.
+  function refreshAltitude() {
+    const counts = {16:0,32:0,48:0};
+    for (const d of s.drones) {
+      if (d.staged || !d.itinerary || !['flight','returning','scouting'].includes(d.state)) continue;
+      counts[d.itinerary.level]++;
+    }
+    $('levelCounts').classList.toggle('plain',!layers.density.checked);
+    for (const z of s.airspace.levels) text('level'+z,counts[z]);
+    const selected = s.drones[selectedId-1];
+    text('altitudeReadout',selected ? unit(selected.id) + ' · ' + height(selected.z) :
+      'Bina üstü geçiş ' + s.airspace.overflights);
+  }
+
   function refreshAirspace() {
     const { closed, wind, rerouted, lastError } = s.airspace;
     $('airBar').classList.toggle('closed',closed);
@@ -488,6 +542,7 @@
     $('windArrow').toggleAttribute('hidden',calm);
     $('windArrow').style.transform = 'rotate(' + windAngle(wind) + 'deg)';
     text('reroutes',rerouted);
+    if (s.airspace.altitude) refreshAltitude();
   }
 
   function refreshOperation() {
@@ -599,7 +654,8 @@
       s.finished ? 'Yeni deneme için Tekrar düğmesine bas.' : 'Haritadan veya listeden bir robot seç.';
     const role = selected && (selected.staged ? discoveryState(selected) : s.discovery ? (s.net.reservations.has(selected.id) ? 'Kurtarmaya ayrıldı' :
       service[selected.state] || discoveryState(selected) || scoutRole(selected)) : service[selected.state]);
-    text('faultHint',(s.hubs && selected?.hubId ? 'K' + selected.hubId + ' · ' : '') + (role ? role + ' · ' + hint : hint));
+    text('faultHint',(s.hubs && selected?.hubId ? 'K' + selected.hubId + ' · ' : '') + (role ? role + ' · ' + hint : hint) +
+      (s.airspace?.altitude && selected ? ' · ' + levelHint(selected) : ''));
     text('failed',s.stats.failed);
     text('handovers',s.stats.handovers);
     text('recovered',s.stats.recovered);
@@ -666,7 +722,7 @@
     text('waiting',held);
     text('peak',s.stats.maxHeld);
     $('waiting').classList.toggle('busy',held > 0);
-    $('colorKey').hidden = !layers.density.checked;
+    $('colorKey').hidden = !layers.density.checked || Boolean(s.airspace?.altitude);
     $('unitKey').hidden = layers.density.checked;
     text('landed',s.stats.delivered);
     text('distance',decimal(s.stats.minDistance));
@@ -697,7 +753,8 @@
       const densityLabel = 'Yoğunluk %' + Math.round(100*d.density) + ' · ' + d.neighbors + ' komşu';
       text('tipDetails',s.net ? (s.hubs && d.hubId ? 'K' + d.hubId + ' · ' : '') + 'Pil ' + pct(d.battery) + ' · ' + radioState(d) : d.state === 'done' || d.state === 'failed' ? '' : densityLabel);
       const peer = d.held ? ' · ' + unit(d.heldBy) + ' yakın' : '';
-      text('tipStops',d.queue?.length ? d.queue.length + ' görev sırada' : d.holds + ' müdahale' + peer);
+      text('tipStops',s.airspace?.altitude ? levelHint(d) :
+        d.queue?.length ? d.queue.length + ' görev sırada' : d.holds + ' müdahale' + peer);
     }
   }
 
@@ -709,6 +766,8 @@
       .map(name => 'K' + id + '_' + name))];
   const airColumns = ['hava_sahasi','bina_sayisi','R1_kapali','ruzgar_x','ruzgar_y','ruzgar_hizi',
     'ucus_mesafesi_br','pil_tuketimi_puan','yeniden_planlanan_rota','dolambacli_rota','saha_ihlali','son_kisit_hatasi'];
+  const altitudeColumns = ['irtifa_modu','en_yuksek_irtifa_br','toplam_yukselme_br','toplam_alcalma_br',
+    'dikey_ucus_puan','bina_ustu_gecis','seyir_16_plan','seyir_32_plan','seyir_48_plan'];
   function sampleRow() {
     const { time, stats, zones, scenario, mode } = s;
     const { flying, dropping, mean, held } = survey();
@@ -772,6 +831,8 @@
       const a = s.airspace;
       row.push(a.mode,a.buildings.length,a.closed ? 'evet' : 'hayır',decimal(a.wind.x),decimal(a.wind.y),
         windSpeed(a.wind),decimal(a.distance),decimal(a.energy),a.rerouted,a.detours,a.violations,a.lastError ?? '');
+      if (a.altitude) row.push(a.altitude,decimal(a.peakAltitude),decimal(a.climb),decimal(a.descent),
+        decimal(a.verticalEnergy),a.overflights,...a.levelCounts);
     }
     if (s.mesh) {
       const m = s.mesh;
@@ -823,6 +884,7 @@
     setupHubs();
     for (const id of ['airBar','airReport','airFilter']) $(id).hidden = !s.airspace;
     $('environmentChoice').hidden = !s.operation;
+    setupAltitude();
     text('routesLabel',s.airspace ? 'Uçuş rotaları' : 'Görev hatları');
     const relay = Boolean(s.tasks);
     const network = Boolean(s.net);
@@ -987,7 +1049,11 @@
     $('battery').value = $('scenario').value === 'recharge' ? 'limited' : 'mixed';
     editPlan();
   });
-  for (const id of ['autoFail','autoBlackout','battery','target','ports','hiveMode','environment','policy','autoSurge']) {
+  $('environment').addEventListener('change',() => {
+    if ($('environment').value === 'off') $('altitude').value = 'off';
+    editPlan();
+  });
+  for (const id of ['autoFail','autoBlackout','battery','target','ports','hiveMode','altitude','policy','autoSurge']) {
     $(id).addEventListener('change',editPlan);
   }
   for (const button of $$('[data-need]')) button.addEventListener('click', () => {
@@ -1033,6 +1099,7 @@
   $('play').addEventListener('click',togglePlay);
   $('reset').addEventListener('click',reset);
   $('layers').addEventListener('click',() => toggleLayers($('layerPanel').hidden));
+  layers.tilt.addEventListener('change',() => { clearTip(); describeMap(); });
   for (const el of Object.values(layers)) el.addEventListener('change',paint);
   $('expand').addEventListener('click',toggleExpand);
   document.addEventListener('pointerdown', e => {
@@ -1206,6 +1273,16 @@
         text('airViolations',a.violations);
         text('airStats',a.detours + ' dolaylı rota · ' + a.rerouted +
           ' rota değişikliği · Pil tüketimi, tüm robotların harcadığı yüzde puanlarının toplamıdır.');
+        if (a.altitude) {
+          text('altitudeTitle','İrtifa ve enerji · ' + $('altitude').selectedOptions[0].textContent);
+          text('peakAltitude',height(a.peakAltitude));
+          text('overflights',a.overflights);
+          text('verticalEnergy',decimal(a.verticalEnergy) + ' puan');
+          text('verticalStats','Toplam yükselme ' + decimal(a.climb) + ' br · Toplam alçalma ' +
+            decimal(a.descent) + ' br. Dikey mesafe ve tüketim, yukarıdaki toplamlara dahildir.');
+          text('levelStats','Rota planları · ' + a.levels.map((z,i)=>z+' br’de '+a.levelCounts[i]).join(' · ') +
+            '. Yeniden planlanan rotalar da sayılır.');
+        }
       }
       text('portUsage',op.docks.length + ' / ' + (op.activePorts ?? op.ports));
       text('peakQueue',op.peakQueue + ' robot');
@@ -1235,6 +1312,11 @@
       if (d.staged && (labels || service[d.state])) cell.textContent = 'Kalkış bekliyor · ' + cell.textContent;
       if (s.hubs && d.hubId) cell.textContent = 'K' + d.hubId + ' · ' + cell.textContent;
       if (d.role === 'scout' && d.state !== 'failed') cell.textContent = d.target + ' · ' + cell.textContent;
+      if (s.airspace?.altitude) {
+        const note = document.createElement('small');
+        note.textContent = levelHint(d);
+        cell.append(note);
+      }
       if (d.charges || d.sorties) {
         const note = document.createElement('small');
         note.textContent = d.charges + ' tam dolum' + (s.operation ? ' · ' + d.sorties + ' taşıma uçuşu' : '');
@@ -1296,7 +1378,7 @@
   // dialog while leaving every event available in the CSV.
   const hubChanges = new Set(['hubDown','hubUp','hubRejected','reassigned','diverted']);
   const meshEvents = new Set(['split','merged','localWave','localReport','syncWait']);
-  const airEvents = new Set(['zoneClosed','zoneOpened','zoneRejected','hubRejected','rerouted','wind']);
+  const airEvents = new Set(['zoneClosed','zoneOpened','zoneRejected','hubRejected','rerouted','overflight','wind']);
   const hubEvents = new Set([...hubChanges,'returnPlan','returning','home','waiting','charging','chargeResumed','charged','loading']);
   const rescueEvents = new Set(['failed','skippedFailure','pending','handover','pickup','recovered',
     'replacement','resumed','stranded']);
@@ -1485,6 +1567,7 @@
         s.hubs.map(h => ['acik','kapasite','sarjda','sira','park','kalkis','teslim','dolum']
           .map(key => ';K' + h.id + '_' + key).join('')).join('') : '') +
       (s.airspace ? ';' + airColumns.join(';') : '') +
+      (s.airspace?.altitude ? ';' + altitudeColumns.join(';') : '') +
       (meshActive() ? ';' + meshColumns.join(';') : '');
     const lines = samples.slice();
     if (lines.at(-1)[3] !== decimal(s.time)) lines.push(sampleRow());
@@ -1494,6 +1577,7 @@
     link.href = URL.createObjectURL(new Blob(['\ufeff',csv], {type:'text/csv;charset=utf-8'}));
     link.download = 'HiveFlow-' + s.scenario + '-' + count + '-' + s.mode +
       (s.airspace ? '-' + s.airspace.mode : '') +
+      (s.airspace?.altitude ? '-' + s.airspace.altitude : '') +
       (s.hubs ? '-' + s.hiveMode : '') + (s.operation && s.drill !== 'none' ? '-' + s.drill : '') +
       (meshActive() && s.drill !== 'partition' ? '-partition' : '') + '.csv';
     link.click();

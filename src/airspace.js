@@ -5,9 +5,9 @@
   const margin = 8;
   const epsilon = 1e-9;
   const buildings = Object.freeze([
-    Object.freeze({id:'B1', x:294, y:206, w:45, h:57}),
-    Object.freeze({id:'B2', x:562, y:141, w:45, h:56}),
-    Object.freeze({id:'B3', x:562, y:401, w:45, h:56}),
+    Object.freeze({id:'B1', x:294, y:206, w:45, h:57, height:18}),
+    Object.freeze({id:'B2', x:562, y:141, w:45, h:56, height:34}),
+    Object.freeze({id:'B3', x:562, y:401, w:45, h:56, height:58}),
   ]);
   const restriction = Object.freeze({id:'R1', x:562, y:218, w:45, h:162});
   const restricted = Object.freeze([...buildings,restriction]);
@@ -27,7 +27,7 @@
 
   // Clip the whole segment against the open interior of each expanded
   // rectangle. A tangent or a segment on the margin is a legal graph edge.
-  function clear(a,b,blocks=buildings) {
+  function clear(a,b,blocks=buildings,pad=margin) {
     if (!inside(a) || !inside(b)) return false;
     const dx = b.x-a.x, dy = b.y-a.y;
     for (const r of blocks) {
@@ -35,8 +35,8 @@
           !Number.isFinite(r.w) || !Number.isFinite(r.h) || r.w<=0 || r.h<=0) {
         throw new RangeError('Invalid airspace rectangle');
       }
-      const left = r.x-margin+epsilon, right = r.x+r.w+margin-epsilon;
-      const top = r.y-margin+epsilon, bottom = r.y+r.h+margin-epsilon;
+      const left = r.x-pad+epsilon, right = r.x+r.w+pad-epsilon;
+      const top = r.y-pad+epsilon, bottom = r.y+r.h+pad-epsilon;
       if (Math.max(a.x,b.x)<=left || Math.min(a.x,b.x)>=right ||
           Math.max(a.y,b.y)<=top || Math.min(a.y,b.y)>=bottom) continue;
       // A parallel line that survived the bounds check crosses the interior.
@@ -46,6 +46,11 @@
       if (enter < exit) return false;
     }
     return true;
+  }
+
+  function enters(a,b,r) {
+    if (a.x>r.x+epsilon && a.x<r.x+r.w-epsilon && a.y>r.y+epsilon && a.y<r.y+r.h-epsilon) return false;
+    return !clear(a,b,[r],0);
   }
 
   // A shortest path bends only at exposed obstacle corners. Cache the
@@ -114,7 +119,65 @@
     return path.reverse();
   }
 
-  const api = { margin, buildings, restriction, restricted, clear, route, distance };
+  // A rectangle without a roof (R1) occupies all altitudes. Share the
+  // visibility graph for a given level between robots, never their paths.
+  const slices = new WeakMap();
+  function atLevel(blocks,z) {
+    const cacheable = Object.isFrozen(blocks) && blocks.every(Object.isFrozen);
+    const levels = cacheable && slices.get(blocks);
+    if (levels && levels.has(z)) return levels.get(z);
+    const slice = Object.freeze(blocks.filter(r => r.height == null || z < r.height+margin-epsilon));
+    if (cacheable) {
+      const cache = levels || new Map();
+      cache.set(z,slice);
+      if (!levels) slices.set(blocks,cache);
+    }
+    return slice;
+  }
+
+  // Clip the segment to the part below the clearance plane of each roof.
+  // This also works for oblique segments drawn between successive trail samples.
+  function clear3D(a,b,blocks=buildings) {
+    const z = a.z ?? 0, end = b.z ?? 0;
+    if (!Number.isFinite(z) || !Number.isFinite(end) || Math.min(z,end)<-epsilon ||
+        !inside(a) || !inside(b)) return false;
+    if (z===end) return clear(a,b,atLevel(blocks,z));
+    const [lo,hi] = z<end ? [a,b] : [b,a];
+    const base = Math.min(z,end), rise = Math.abs(end-z);
+    for (const r of blocks) {
+      const ceiling = r.height == null ? Infinity : r.height+margin;
+      if (base>=ceiling-epsilon) continue;
+      const t = Math.min(1,(ceiling-base)/rise);
+      const endPoint = t===1 ? hi : {x:lo.x+t*(hi.x-lo.x),y:lo.y+t*(hi.y-lo.y)};
+      if (!clear(lo,endPoint,[r])) return false;
+    }
+    return true;
+  }
+
+  // Each candidate consists of a vertical departure, a visibility path
+  // within one layer, and a vertical arrival. Both endpoints may be aloft
+  // during diversions and pod recovery. Leave out zero-length segments.
+  function profiles(start,goal,blocks,levels) {
+    const from = {...point(start),z:start.z ?? 0}, to = {...point(goal),z:goal.z ?? 0};
+    const choices = [];
+    for (const level of levels) {
+      const horizontal = route(start,goal,atLevel(blocks,level));
+      if (!horizontal) continue;
+      const path = horizontal.map(p=>({...p,z:level}));
+      if (!clear3D(from,path[0],blocks) || !clear3D(path.at(-1),to,blocks)) continue;
+      if (length(from,to)<epsilon) {
+        if (clear3D(from,to,blocks)) choices.push({level,path:[from,to],detour:false,length:0});
+        continue;
+      }
+      if (Math.abs(from.z-level)>epsilon) path.unshift(from);
+      if (Math.abs(to.z-level)>epsilon) path.push(to);
+      choices.push({level,path,detour:horizontal.length>2,length:distance(horizontal)});
+    }
+    // Prefer shorter ground tracks, then the lowest layer that admits one.
+    return choices.sort((a,b)=>a.length-b.length || a.level-b.level);
+  }
+
+  const api = { margin, buildings, restriction, restricted, clear, route, distance, clear3D, profiles, enters };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else globalThis.HiveAirspace = api;
 })();

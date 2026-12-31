@@ -40,7 +40,8 @@
     for (let i = 1; i < path.length; i++) {
       const d = s.drones[path[i] - 1];
       if (isolated && domain(d) !== hubId) return false;
-      if (d.muted || d.state === 'failed' || d.state === 'parked' || distance(previous,d) > RANGE) return false;
+      if (d.muted || d.state === 'failed' || d.state === 'parked' ||
+          Math.hypot(d.x-previous.x,d.y-previous.y,(d.z ?? 0)-(previous.z ?? 0)) > RANGE) return false;
       previous = d;
     }
     return true;
@@ -157,7 +158,7 @@
   // Charge actual displacement, not speed requested before the guard.
   // Each drop consumes one point, proportional to progress completed.
   function spend(d, movement, drop) {
-    const cost = Math.hypot(movement.x,movement.y) / DISTANCE * (movement.ratio ?? 1) + drop;
+    const cost = Math.hypot(movement.x,movement.y) / DISTANCE * (movement.ratio ?? 1) + (movement.verticalCost ?? 0) + drop;
     if (d.battery - cost < RESERVE - 1e-9) return false;
     d.battery = Math.max(RESERVE, d.battery - cost);
     return true;

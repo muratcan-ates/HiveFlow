@@ -40,7 +40,7 @@
           // an exact tie. Keep the original metric at the range boundary.
           const bound = Math.min(range,best);
           if (Math.abs(dx) > bound || Math.abs(dy) > bound) continue;
-          const distance = Math.hypot(dx,dy);
+          const distance = Math.hypot(dx,dy,(d.z ?? 0)-(p.z ?? 0));
           if (distance > range) continue;
           if (distance < best || (distance === best && p.id < parent.id)) {
             parent = p;

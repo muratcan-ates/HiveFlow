@@ -4,7 +4,9 @@
   'use strict';
   const geo = typeof module !== 'undefined' && module.exports
     ? require('./airspace.js') : globalThis.HiveAirspace;
-  const HZ = 30, PERIOD = 8*HZ, SPEED = 36;
+  const HZ = 30, PERIOD = 8*HZ, SPEED = 36, VERTICAL = 16;
+  const verticalCost = dz => dz>=0 ? dz/12 : -dz/48;
+  const height = p => p.z ?? 0;
   const calm = Object.freeze({x:0,y:0});
   const forecast = [[-4,1],[2,-3],[-3,-4],[4,2],[0,4],[-2,3]].map(([x,y])=>Object.freeze({x,y}));
   const wind = (air,t) => air.mode === 'wind' ? forecast[Math.floor(t/PERIOD)%forecast.length] : calm;
@@ -23,7 +25,9 @@
   // waypoints and forecast boundaries. The final tick may be fractional in
   // distance, never in time, so a turn cannot cut through a wall.
   function segment(a,b,start,end,ratio=0,corner=false) {
-    return {a,b,start,end,dx:(b.x-a.x)/(end-start),dy:(b.y-a.y)/(end-start),ratio,corner};
+    const part = {a,b,start,end,dx:(b.x-a.x)/(end-start),dy:(b.y-a.y)/(end-start),ratio,corner};
+    if (a.z!=null) part.dz = (b.z-a.z)/(end-start);
+    return part;
   }
 
   function timeline(air,path,start,speed) {
@@ -32,6 +36,15 @@
     for (let i=1;i<path.length;i++) {
       const a = path[i];
       const b = path[i-1];
+      const dz = height(a)-height(b);
+      if (Math.abs(dz)>1e-9) {
+        const ticks = Math.ceil(Math.abs(dz)*HZ/VERTICAL-1e-10);
+        segments.push(segment(b,a,time,time+ticks,0,true));
+        time += ticks;
+        cost += verticalCost(dz);
+        continue;
+      }
+      const multiplier = 1+height(a)/800;
       let left = Math.hypot(a.x-b.x,a.y-b.y);
       if (left<1e-9) continue;
       const ux = (a.x-b.x)/left, uy = (a.y-b.y)/left;
@@ -45,8 +58,9 @@
         const last = n===duration;
         const length = last ? left : n*ground/HZ;
         const end = last ? a : {x:origin.x+ux*length,y:origin.y+uy*length};
-        segments.push(segment(origin,end,time,time+n,speed/ground,last));
-        cost += length*speed/ground/24;
+        if (air.altitude && !last) end.z = a.z;
+        segments.push(segment(origin,end,time,time+n,speed/ground*multiplier,last));
+        cost += length*speed/ground/24*multiplier;
         origin = end;
         time += n;
         left -= length;
@@ -55,13 +69,25 @@
     return {segments,arrival:time,cost};
   }
 
+  function choices(air,from,to,blocks,level) {
+    if (air.altitude) return geo.profiles(from,to,blocks,level ? [level] : air.levels);
+    const path = geo.route(from,to,blocks);
+    return path ? [{path,detour:path.length>2}] : [];
+  }
+
   // Forecast an immediate departure. Future traffic delays and changes to
   // the map are unknown, so actual reservations always check energy again.
   function quote(s,from,to,start=clock(s)) {
-    const path = geo.route(from,to,blocksFor(s.airspace,s.airspace.closed));
-    if (!path) return {cost:Infinity,seconds:Infinity,arrival:Infinity};
-    const {cost,arrival} = timeline(s.airspace,path,start,SPEED);
-    return {cost,seconds:(arrival-start)/HZ,arrival};
+    const options = choices(s.airspace,from,to,blocksFor(s.airspace,s.airspace.closed));
+    if (!options.length) return {cost:Infinity,seconds:Infinity,arrival:Infinity};
+    let best = timeline(s.airspace,options[0].path,start,SPEED);
+    if (s.airspace.altitude==='adaptive') {
+      for (const {path} of options.slice(1)) {
+        const candidate = timeline(s.airspace,path,start,SPEED);
+        if (score(s,candidate)<score(s,best)) best = candidate;
+      }
+    }
+    return {cost:best.cost,seconds:(best.arrival-start)/HZ,arrival:best.arrival};
   }
 
   function recoveryCost(s,d,task) {
@@ -79,10 +105,11 @@
     if (t>=end) return false;
     const x = a.a.x+a.dx*(t-a.start)-b.a.x-b.dx*(t-b.start);
     const y = a.a.y+a.dy*(t-a.start)-b.a.y-b.dy*(t-b.start);
-    const dx = a.dx-b.dx, dy = a.dy-b.dy;
-    const v2 = dx*dx+dy*dy;
-    const u = v2 ? Math.max(0,Math.min(end-t,-(x*dx+y*dy)/v2)) : 0;
-    return (x+dx*u)**2+(y+dy*u)**2 < gap2;
+    const z = height(a.a)+(a.dz ?? 0)*(t-a.start)-height(b.a)-(b.dz ?? 0)*(t-b.start);
+    const dx = a.dx-b.dx, dy = a.dy-b.dy, dz = (a.dz ?? 0)-(b.dz ?? 0);
+    const v2 = dx*dx+dy*dy+dz*dz;
+    const u = v2 ? Math.max(0,Math.min(end-t,-(x*dx+y*dy+z*dz)/v2)) : 0;
+    return (x+dx*u)**2+(y+dy*u)**2+(z+dz*u)**2 < gap2;
   }
 
   // Two pointers suffice because a reservation is a chain of non-overlapping
@@ -97,8 +124,31 @@
     return false;
   }
 
+  // Time to arrive plus time to recharge the energy spent on this leg.
+  // No tuned penalty weights. Existing port queues can still change later.
+  const score = (s,plan) => plan.arrival/HZ+plan.cost/s.operation.rate;
+
   function reserve(s,item,book,now) {
-    const {d,path,grounded} = item;
+    if (s.airspace.altitude!=='adaptive' || item.options.length===1) {
+      return firstSlot(s,item,book,now);
+    }
+    let best = null, reason = 'energy';
+    for (const option of item.options) {
+      const candidate = firstSlot(s,{...item,options:[option]},book,now);
+      if (typeof candidate==='string') {
+        if (candidate==='traffic') reason = 'traffic';
+        continue;
+      }
+      if (!best || score(s,candidate)<score(s,best)) {
+        best = candidate;
+        item.chosen = option;
+      }
+    }
+    return best ?? reason;
+  }
+
+  function firstSlot(s,item,book,now) {
+    const {d,options,grounded} = item;
     const speed = d.state==='scouting' ? d.scanSpeed : SPEED;
     const landing = d.state==='flight' && d.leg!=='pickup';
     const extra = s.mode==='density' ? 1.5 : s.mode==='fixed' ? .75 : 0;
@@ -107,15 +157,22 @@
     // Grounded departures take a later slot if necessary. Airborne robots
     // must reserve their physical position for every tick spent waiting.
     for (let depart=now; depart<=horizon+6; depart+=6) {
-      const plan = timeline(s.airspace,path,depart,speed);
-      const {segments,arrival,cost} = plan;
-      if (depart>now && !grounded) segments.unshift(segment(path[0],path[0],now,depart));
-      if (landing) segments.push(segment(path.at(-1),path.at(-1),arrival,
-        arrival+Math.ceil(HZ*(2+(d.id%5)*.25))+1));
-      if (book.some(p=>conflict(segments,p.segments,now,gap2))) continue;
-      if (d.battery-cost-(landing?1:0)<s.net.reserve-1e-8) return 'energy';
-      return {...plan,depart,goal:target(s,d),leg:d.leg,phase:d.state,index:depart>now && !grounded ? 1 : 0,
-        staged:grounded && depart>now};
+      let affordable = false;
+      for (const option of options) {
+        const {path,level} = option;
+        const plan = timeline(s.airspace,path,depart,speed);
+        const {segments,arrival,cost} = plan;
+        if (d.battery-cost-(landing?1:0)<s.net.reserve-1e-8) continue;
+        affordable = true;
+        if (depart>now && !grounded) segments.unshift(segment(path[0],path[0],now,depart));
+        if (landing) segments.push(segment(path.at(-1),path.at(-1),arrival,
+          arrival+Math.ceil(HZ*(2+(d.id%5)*.25))+1));
+        if (book.some(p=>conflict(segments,p.segments,now,gap2))) continue;
+        item.chosen = option;
+        return {...plan,...(level ? {level} : {}),depart,goal:target(s,d),leg:d.leg,phase:d.state,
+          index:depart>now && !grounded ? 1 : 0,staged:grounded && depart>now};
+      }
+      if (!affordable) return 'energy';
     }
     return 'traffic';
   }
@@ -128,7 +185,7 @@
   }
 
   function samePath(a,b) {
-    return a?.length===b.length && a.every((p,i)=>Math.hypot(p.x-b[i].x,p.y-b[i].y)<1e-7);
+    return a?.length===b.length && a.every((p,i)=>Math.hypot(p.x-b[i].x,p.y-b[i].y,height(p)-height(b[i]))<1e-7);
   }
 
   // Build a transaction. A rejected closure leaves every earlier reservation
@@ -146,11 +203,14 @@
       const goal = target(s,d);
       const current = old && old.phase===d.state && old.goal===goal && old.leg===d.leg;
       if (current && !change) { fixed.push(old); continue; }
-      const path = geo.route(d,goal,blocks);
-      if (!path) return 'occupied';
-      if (current && samePath(d.path,path.slice(1))) { fixed.push(old); continue; }
-      const grounded = !old || d.pendingDeparture || d.staged || (d.state==='returning' && old.phase!=='returning');
-      items.push({d,path,grounded});
+      // A changed restriction keeps the existing cruise layer. For a new
+      // leg all permitted layers compete for the earliest departure.
+      const options = choices(s.airspace,d,goal,blocks,current ? old.level : null);
+      if (!options.length) return 'occupied';
+      if (current && samePath(d.path,options[0].path.slice(1))) { fixed.push(old); continue; }
+      const grounded = !height(d) && (!old || d.pendingDeparture || d.staged ||
+        (d.state==='returning' && old.phase!=='returning'));
+      items.push({d,options,grounded});
     }
     const book = fixed.slice();
     items.sort((a,b)=>Number(a.grounded)-Number(b.grounded) || a.d.id-b.d.id);
@@ -173,14 +233,15 @@
   }
 
   function commit(s,items,change) {
-    for (const {d,plan,path} of items) {
+    for (const {d,plan,chosen:{path,detour}} of items) {
+      if (plan.level) s.airspace.levelCounts[plan.level/16-1]++;
       d.itinerary = plan;
       d.path = path.slice(1);
       d.staged = plan.staged;
-      if (path.length>2) s.airspace.detours++;
+      if (detour) s.airspace.detours++;
       if (change) {
         s.airspace.rerouted++;
-        log(s,'rerouted',{robotId:d.id,taskId:d.taskId,target:d.target,amount:geo.distance(path)});
+        log(s,'rerouted',{robotId:d.id,taskId:d.taskId,target:d.target,amount:geo.distance(path)+path.reduce((sum,p,i)=>i ? sum+Math.abs(height(p)-height(path[i-1])) : 0,0)});
       }
     }
   }
@@ -189,7 +250,7 @@
     const air = s.airspace;
     if (s.finished || typeof closed!=='boolean' || closed===air.closed) return false;
     const blocks = blocksFor(air,closed);
-    const blocked = p => !geo.clear(p,p,blocks);
+    const blocked = p => air.altitude ? !geo.clear3D(p,p,blocks) : !geo.clear(p,p,blocks);
     let result = closed && (s.drones.some(d=>d.state!=='failed' && blocked(d)) ||
       s.tasks.some(t=>t.pickup && blocked(t.pickup))) ? 'occupied' : plan(s,blocks,true);
     // Opening can never invalidate the old, more restrictive paths.
@@ -241,6 +302,7 @@
   function move(s,d,m) {
     const p = d.itinerary, time = clock(s);
     m.ratio = 1;
+    if (s.airspace.altitude) m.z = m.verticalCost = 0;
     if (!p || d.state==='drop') return;
     if (time<=p.depart) return;
     d.staged = false;
@@ -249,6 +311,10 @@
     const n = time-step.start, done = time===step.end;
     m.x = (done ? step.b.x : step.a.x+n*step.dx)-d.x;
     m.y = (done ? step.b.y : step.a.y+n*step.dy)-d.y;
+    if (s.airspace.altitude) {
+      m.z = (done ? step.b.z : step.a.z+n*step.dz)-d.z;
+      m.verticalCost = verticalCost(m.z);
+    }
     m.ratio = step.ratio;
     if (done) {
       if (step.corner) d.path.shift();
@@ -258,9 +324,11 @@
 
   function valid(s,d,m) {
     const air = s.airspace;
-    const clear = geo.clear(d,{x:d.x+m.x,y:d.y+m.y},blocksFor(air,air.closed));
+    const end = {x:d.x+m.x,y:d.y+m.y};
+    const blocks = blocksFor(air,air.closed);
+    const clear = air.altitude ? geo.clear3D(d,{...end,z:d.z+m.z},blocks) : geo.clear(d,end,blocks);
     if (!clear) air.violations++;
-    if (!clear || m.heldBy!=null || Math.hypot(m.x,m.y)>2.5+1e-8) {
+    if (!clear || m.heldBy!=null || Math.hypot(m.x,m.y,m.z ?? 0)>2.5+1e-8) {
       air.lastError = clear ? 'traffic' : 'occupied';
       stop(s);
       return false;
@@ -268,16 +336,37 @@
     return true;
   }
 
-  function attach(s,mode) {
+  function recordAltitude(s,d,m) {
+    const air = s.airspace;
+    air.peakAltitude = Math.max(air.peakAltitude,d.z+m.z);
+    air.climb += Math.max(0,m.z);
+    air.descent += Math.max(0,-m.z);
+    air.verticalEnergy += m.verticalCost;
+    if (!m.x && !m.y) return;
+    for (const r of air.buildings) {
+      // Count an entry into the actual footprint, not the padded boundary.
+      if (d.z<r.height+geo.margin || !geo.enters(d,{x:d.x+m.x,y:d.y+m.y},r)) continue;
+      air.overflights++;
+      log(s,'overflight',{robotId:d.id,taskId:d.taskId,target:d.target,
+        buildingId:r.id,height:r.height,level:d.z});
+    }
+  }
+
+  function attach(s,mode,altitude='off') {
     const buildings = mode==='clear' ? Object.freeze([]) : geo.buildings;
     s.airspace = {mode,buildings,restriction:geo.restriction,
       restricted:buildings.length ? geo.restricted : Object.freeze([geo.restriction]),
       closed:false,wind:wind({mode},0),energy:0,distance:0,rerouted:0,detours:0,violations:0,lastError:null};
+    if (altitude!=='off') {
+      Object.assign(s.airspace,{altitude,levels:Object.freeze(altitude==='low' ? [16] : [16,32,48]),
+        climb:0,descent:0,verticalEnergy:0,peakAltitude:0,overflights:0,levelCounts:[0,0,0]});
+      for (const d of s.drones) d.z = d.vz = 0;
+    }
     s.setRestriction = closed=>setRestriction(s,closed);
     prepare(s);
   }
 
-  const api = { attach, prepare, forget, move, valid, checkReturn, quote, recoveryCost };
+  const api = { attach, prepare, forget, move, valid, checkReturn, quote, recoveryCost, recordAltitude };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else globalThis.HiveTraffic = api;
 })();
