@@ -22,7 +22,9 @@ Bu oranlar deneydeki takipçileri tanımlar. Simülasyonda rastgele %21 kopma ol
 
 [Riley ve arkadaşları (2005)](https://doi.org/10.1038/nature03526) kovan içindeki dansı izleyen arıların uçuşlarını radarla takip etti. Dans, besin kaynağının yönü ve uzaklığı hakkında bilgi taşır. [Seeley, Camazine ve Sneyd (1991)](https://doi.org/10.1007/BF00175101) kaynak verimi arttıkça toplayıcıların daha yoğun dans ettiğini ve kaynağı bırakma olasılığının azaldığını gösterdi.
 
-HiveFlow için önerilen uyarlamada bölgenin çekiciliğini operatörün belirlediği öncelik ve henüz karşılanmamış talep belirler. Örneğin 10 kapsül isteyen bir bölgeye 4 kapsül ulaştıysa ve 3 kapsül yoldaysa yeni görevler için **3 açık yer** kalır. Böyle bir rezervasyon kuralı, aynı ihtiyaca iki kez araç göndermeyi önlemeyi amaçlayan bir mühendislik tercihidir.
+HiveFlow 0.6’daki [keşif ve yardım deneyinde](kesif-ve-yardim.md) bir bölgenin sinyali, senaryodaki önceliğine, atama bekleyen kapsül sayısına ve kovana uzaklığına bağlıdır. Örneğin 10 kapsül isteyen bir bölgeye 4 kapsül ulaştıysa ve 3 kapsül yoldaysa yeni görevler için **3 açık yer** kalır. Her yeni atamada sinyal zayıflar. Bir taşıyıcı arızalanırsa kendi kapsülü aynı görev kaydı üzerinden başka bir robota devredilebilir.
+
+Öncelik katsayıları, bir bölgeye ilk taşıyıcıyı ayırma kuralı ve ortak görev kaydı simülatörün tasarım kararlarıdır. Aynı koşullarda **Dans sinyali** ile **Sırayla** seçeneklerinin ilk gruptaki dağılımını ve kapasite yetersiz kaldığında hangi bölgelerde açık oluştuğunu karşılaştırabilirsin.
 
 ## Fikirleri nasıl karşılaştırabiliriz?
 

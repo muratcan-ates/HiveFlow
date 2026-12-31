@@ -1,6 +1,6 @@
 {
   "name": "hiveflow",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Arı davranışından esinlenen 2B afet yardımı simülasyonu",
   "license": "MIT",
   "private": true,
@@ -12,6 +12,7 @@
     "compare": "node scripts/compare.js",
     "network": "node scripts/network-sweep.js",
     "charging": "node scripts/charging-sweep.js",
+    "discovery": "node scripts/discovery-sweep.js",
     "relay": "node scripts/relay-sweep.js",
     "sweep": "node scripts/sweep.js"
   }

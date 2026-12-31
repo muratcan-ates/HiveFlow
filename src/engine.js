@@ -8,7 +8,9 @@
     ? require('./relay.js') : globalThis.HiveRelay;
   const charging = typeof module !== 'undefined' && module.exports
     ? require('./charging.js') : globalThis.HiveCharging;
-  const active = d => d.state === 'flight' || d.state === 'drop' || d.state === 'returning';
+  const discovery = typeof module !== 'undefined' && module.exports
+    ? require('./discovery.js') : globalThis.HiveDiscovery;
+  const active = d => d.state === 'flight' || d.state === 'drop' || d.state === 'returning' || d.state === 'scouting';
   const DT = 1 / 30;
   const RADIUS = 6;
   const SENSE = 55;
@@ -306,14 +308,14 @@
     if (min2 <= DIAMETER ** 2) s.stats.collisions++;
   }
 
-  function tick(s, frames, controls) {
+  function tick(s, frames, controls, survey) {
     if (s.net) network.beforeStep(s);
     if (s.tasks) {
       relay.beforeStep(s);
       if (s.finished) return;
     }
     const recovery = s.tasks && s.drones.some(d => d.state === 'returning' ||
-      (active(d) && s.tasks[d.taskId - 1].transfers));
+      (d.taskId != null && s.tasks[d.taskId - 1].transfers));
     const next = frames.findIndex(f => f.time >= s.time);
     const index = next < 0 ? frames.length - 1 : next;
     const a = frames[index - 1], b = frames[index];
@@ -322,13 +324,14 @@
     const moves = s.drones.map((d, i) => {
       const p = a.points[i], q = b.points[i];
       const m = { x: 0, y: 0, dx: 0, dy: 0, brake: 0, risk: 0, avoiding: false };
-      if (d.state === 'returning' || (recovery && d.state === 'flight')) {
+      if (d.state === 'scouting' || d.state === 'returning' || (recovery && d.state === 'flight')) {
         // Fly exactly to the released pod, then exactly to its reserved pad.
         // Never cut a corner when a single tick would overshoot a waypoint.
         const nextPoint = d.state === 'returning' ? s.hive :
           d.leg === 'pickup' ? s.tasks[d.taskId - 1].pickup : d.slot;
         const dx = nextPoint.x - d.x, dy = nextPoint.y - d.y;
-        const scale = Math.min(1, 60 * DT / (Math.hypot(dx, dy) || 1));
+        const speed = d.state === 'scouting' ? d.scanSpeed : 60;
+        const scale = Math.min(1, speed * DT / (Math.hypot(dx, dy) || 1));
         m.x = dx * scale;
         m.y = dy * scale;
       } else if (d.state === 'flight') {
@@ -369,7 +372,10 @@
       d.y += m.y;
       d.vx = m.x / DT;
       d.vy = m.y / DT;
-      if (d.state === 'flight' && index === frames.length - 1) {
+      if (d.state === 'scouting' && dist2(d,d.slot) < 1e-12) {
+        d.state = 'watch';
+        d.vx = d.vy = 0;
+      } else if (d.state === 'flight' && index === frames.length - 1) {
         const goal = d.leg === 'pickup' ? s.tasks[d.taskId - 1].pickup : d.slot;
         if (dist2(d, goal) < (recovery ? 1e-12 : 1)) {
           if (s.tasks) relay.arrive(s, d);
@@ -394,20 +400,22 @@
     });
     s.stats.maxHeld = Math.max(s.stats.maxHeld, held);
     if (s.charging) charging.advance(s,DT);
-    s.finished = s.stranded || relay.finished(s);
+    if (!survey) s.finished = s.stranded || relay.finished(s);
     if (s.net) network.afterStep(s, relay.estimate, relay.award);
-    if (s.charging) charging.dispatch(s, DIAMETER);
+    if (survey) survey.update(frames,DIAMETER);
+    else if (s.charging) charging.dispatch(s, DIAMETER);
     else if (s.tasks) relay.launch(s, DIAMETER);
     sense(s.drones);
   }
 
   function create({ count = 36, scenario = 'balanced', adaptive, mode,
     densityOverride = null, autoFail = true, autoOutage = true,
+    policy = 'dance', autoSurge = true,
     power = scenario === 'recharge' ? 'limited' : 'mixed' } = {}) {
     if (!Number.isInteger(count) || count < 1 || count > 100) {
       throw new RangeError('count must be an integer from 1 to 100');
     }
-    if (!['balanced', 'urgent', 'corridor', 'braking', 'relay', 'network', 'recharge'].includes(scenario)) {
+    if (!['balanced', 'urgent', 'corridor', 'braking', 'relay', 'network', 'recharge','discovery'].includes(scenario)) {
       throw new RangeError('Unknown scenario');
     }
     if (typeof autoFail !== 'boolean') throw new TypeError('autoFail must be a boolean');
@@ -425,8 +433,10 @@
     const zones = ZONES.map(z => ({ ...z }));
     const pitch = Math.min(32, 208 / Math.sqrt(count));
     const start = lattice(HIVE, count, pitch, 1);
-    const connected = scenario === 'network' || scenario === 'recharge';
-    const plan = scenario === 'relay' || connected ? relay.plan(start, requests(count, zones, false).flat()) : null;
+    const exploring = scenario === 'discovery';
+    const connected = scenario === 'network' || scenario === 'recharge' || exploring;
+    const plan = exploring ? {tasks:[],goals:start} :
+      scenario === 'relay' || connected ? relay.plan(start, requests(count, zones, false).flat()) : null;
     const frames = plan
       ? [{ time:0, points:start }, { time:22, points:plan.goals }]
       : routes(start, zones, scenario);
@@ -444,7 +454,7 @@
     const stats = { collisions: 0, minDistance: count === 1 ? Infinity : pitch,
       delivered: 0, avoidances: 0, interventions: 0, blocked: 0, maxHeld: 0, slowSteps: 0 };
     const controls = drones.map(() => ({ dx: 0, dy: 0, brake: 0, risk: 0, stall: 0 }));
-    let ticks = 0, remainder = 0;
+    let ticks = 0, remainder = 0, survey;
     const s = {
       time: 0, drones, zones, stats, scenario, mode, adaptive: mode !== 'off', densityOverride,
       hive: { ...HIVE },
@@ -456,21 +466,32 @@
         while (!s.finished && remainder >= DT - 1e-10) {
           remainder -= DT;
           s.time = ++ticks * DT;
-          tick(s, frames, controls);
+          tick(s, frames, controls, survey);
         }
       },
     };
     if (plan) {
       relay.attach(s, plan.tasks, autoFail);
+      if (exploring) survey = discovery.attach(s, policy, autoSurge, lattice);
       if (connected) network.attach(s, power, autoOutage);
       if (scenario === 'recharge') charging.attach(s);
       s.fail = id => {
         if (!relay.fail(s, id)) return false;
         if (s.charging) charging.remove(s,id);
         if (s.net) network.refresh(s);
+        if (survey) survey.sync();
         sense(s.drones);
         return true;
       };
+      if (survey) {
+        const mute = s.mute;
+        s.mute = (id,value) => {
+          if (!mute(id,value)) return false;
+          survey.sync();
+          return true;
+        };
+        sense(s.drones);
+      }
     }
     return s;
   }

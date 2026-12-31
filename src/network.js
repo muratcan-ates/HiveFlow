@@ -13,7 +13,8 @@
   const travelCost = (a,b) => distance(a,b) / DISTANCE;
   // A docked or returning robot can relay a message but cannot promise work.
   const available = d => d.state === 'flight' || d.state === 'drop' || d.state === 'done';
-  const servicing = d => d.state !== 'failed' && !available(d);
+  const servicing = d => d.state === 'staged' || d.state === 'returning' ||
+    d.state === 'waiting' || d.state === 'charging';
 
   function event(s, type, robotId = null, task = null, extra = {}) {
     s.events.push({ type, time:s.time, robotId, taskId:task?.id ?? null,
@@ -125,7 +126,7 @@
       // that was offline when invitations went out must wait for a new round.
       const paths = new Map(net.routes);
       let maxHops = net.maxHops;
-      if (s.charging) {
+      if (s.charging || s.discovery) {
         maxHops = 0;
         for (const [id,path] of paths) {
           if (!available(s.drones[id-1])) paths.delete(id);
@@ -177,6 +178,8 @@
       if (task.status !== 'open' || task.owner !== null) throw new Error('Invalid pending task');
       attempt(s, task, request, estimate, award);
     }
+    // Discovery may still have an unreported need or another wave to launch.
+    if (s.discovery) return;
     const busy = s.drones.some(d => d.taskId !== null || d.queue.length || servicing(d));
     if (busy || !net.pending) {
       net.idleSince = null;
@@ -204,7 +207,7 @@
   }
 
   const api = { attach, beforeStep, afterStep, enqueue, refresh, spend, canLaunch,
-    available, servicing, travelCost, remainingAfter };
+    available, servicing, travelCost, remainingAfter, intact, HOP };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else globalThis.HiveNetwork = api;
 })();

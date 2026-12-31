@@ -72,7 +72,7 @@ function flightMap(canvas, controls) {
     ctx.stroke();
   }
 
-  function drawRoutes(s, zone) {
+  function drawRoutes(s, zone, strength = 0) {
     const c = colors[zone.id], gate = s.corridor;
     const origin = gate ? { x: gate.x, y: 300 } : s.hive;
     const route = [origin, zone];
@@ -80,6 +80,23 @@ function flightMap(canvas, controls) {
     ctx.setLineDash([7, 8]);
     line(route, c + 'ae', 1.8);
     ctx.setLineDash([]);
+    // A scout's signal travels back toward the hive. The number of bright
+    // chevrons follows the current relative strength, not the fleet size.
+    if (strength > 0) {
+      const t = .27 + .47 * ((s.time / 2) % 1);
+      ctx.save();
+      ctx.translate(zone.x * (1-t) + origin.x * t, zone.y * (1-t) + origin.y * t);
+      ctx.rotate(Math.atan2(origin.y-zone.y, origin.x-zone.x));
+      if (mobile) ctx.scale(1.5,1.5);
+      ctx.strokeStyle = c;
+      ctx.lineWidth = 3.5;
+      for (let i = 0; i < Math.ceil(3 * strength); i++) {
+        ctx.stroke(beam);
+        ctx.translate(-10,0);
+      }
+      ctx.restore();
+      return;
+    }
     // Chevrons indicate general destination, not measured trajectories.
     ctx.save();
     ctx.translate(origin.x * .43 + zone.x * .57, origin.y * .43 + zone.y * .57);
@@ -92,7 +109,7 @@ function flightMap(canvas, controls) {
     ctx.restore();
   }
 
-  function drawZone(zone) {
+  function drawZone(zone, discovery = false) {
     const { x, y, id, delivered, demand } = zone;
     const color = colors[id];
     const r = Math.max(58, 21 + Math.sqrt(demand) * 10);
@@ -102,9 +119,11 @@ function flightMap(canvas, controls) {
     ctx.setLineDash([4, 6]);
     disk(x, y, r, gradient, color + 'a6', 1.6);
     ctx.setLineDash([]);
-    const badge = mobile ? 30 : 24;
+    // Scout pads start 30 units from the center. Keep the delivery ring
+    // clear of the landed sensor and the first row of capsule markers.
+    const badge = discovery ? 22 : mobile ? 30 : 24;
     disk(x, y, badge, dark, color + '70', 2);
-    disk(x, y, badge - 6, color);
+    disk(x, y, badge - (discovery && mobile ? 3 : 6), color);
     label(id, x, y, dark, mobile ? 30 : 20);
     if (delivered) {
       ctx.strokeStyle = color;
@@ -113,11 +132,83 @@ function flightMap(canvas, controls) {
       ctx.arc(x, y, badge, -Math.PI/2, 2 * Math.PI * delivered/demand - Math.PI/2);
       ctx.stroke();
     }
-    if (!mobile) {
+    if (discovery) {
+      const pending = zone.detected > demand;
+      if (pending) {
+        ctx.setLineDash([6,4]);
+        disk(x,y,badge+6,null,warning,3);
+        ctx.setLineDash([]);
+      }
+      const caption = pending ? 'Rapor…' : delivered + '/' + demand;
+      // The map controls occupy the top right on narrow screens. Keep A
+      // below them and B beneath its station, clear of flight paths.
+      const cx = id === 'B' ? x : Math.min(912, x+r+(mobile ? 93 : 56));
+      const cy = id === 'B' ? (mobile ? Math.min(410,y+r+38) : y-r-24) :
+        id === 'A' && mobile ? y+45 : y;
+      chip(caption,cx,cy,pending ? warning : color);
+    } else if (!mobile) {
       const text = id === 'A' ? 'Sağlık' : id === 'B' ? 'Su' : 'Gıda';
       if (id === 'B') chip(text, x, y-r-24, color);
       else chip(text, x+r+56, y, color);
     }
+  }
+
+  // Before a detection, show only the search strip. Neither its length nor
+  // the question marker depends on the hidden location or demand.
+  function drawSurvey(s) {
+    const { radius, policy } = s.discovery;
+    const strongest = Math.max(0,...s.zones.map(z => z.demand ? z.signal : 0));
+    ctx.save();
+    for (const z of s.zones) {
+      if (z.detected) {
+        if (z.demand && controls.routes.checked) {
+          const strength = policy === 'dance' && strongest && !s.net.blackout ? z.signal / strongest : 0;
+          drawRoutes(s,z,strength);
+        }
+        continue;
+      }
+      const y = z.y;
+      ctx.beginPath();
+      ctx.roundRect(278,y-radius,677,2*radius,22);
+      ctx.fillStyle = '#98c9ff0a';
+      ctx.fill();
+      ctx.setLineDash([6,8]);
+      ctx.strokeStyle = '#aad6ff50';
+      ctx.lineWidth = 1.7;
+      ctx.stroke();
+      if (controls.routes.checked) {
+        ctx.setLineDash([12,10]);
+        line([{x:297,y},{x:828,y}],'#b2ddff75',2);
+      }
+      ctx.setLineDash([]);
+      chip(z.id + ' · ?',881,mobile ? Math.max(165,y) : y,'#c2dbf3');
+    }
+    ctx.restore();
+  }
+
+  function drawScan(s, d) {
+    const r = s.discovery.radius;
+    const angle = Math.PI * s.time;
+    ctx.save();
+    // Use sampled positions for the scanned strip so a replacement scout
+    // starting elsewhere does not paint an area it never visited.
+    if (controls.trails.checked) {
+      ctx.lineJoin = ctx.lineCap = 'round';
+      line(trails.get(d.id),gold + '0f',2*r);
+    }
+    ctx.translate(d.x,d.y);
+    disk(0,0,r,gold + '0b',gold + 'a0',2);
+    ctx.rotate(angle);
+    const sweep = ctx.createLinearGradient(0,-r,0,0);
+    sweep.addColorStop(0,gold + '00');
+    sweep.addColorStop(1,gold + '52');
+    ctx.beginPath();
+    ctx.moveTo(0,0);
+    ctx.arc(0,0,r,-Math.PI/2,0);
+    ctx.fillStyle = sweep;
+    ctx.fill();
+    line([{x:0,y:0},{x:r,y:0}],gold,2);
+    ctx.restore();
   }
 
   function drawHive(s) {
@@ -224,13 +315,15 @@ function flightMap(canvas, controls) {
   function drawNetwork(s, selectedId, dockVisible) {
     const net = s.net;
     const node = id => id > 0 ? s.drones[id-1] : net.stations[-id];
+    const visible = id => !s.discovery || id >= 0 || s.zones[-id-1]?.detected;
     const route = net.routes.get(focused || selectedId);
     ctx.save();
     const quiet = s.drones.length > 50 || route;
     for (const link of net.links) {
+      if (!visible(link.from)) continue;
       line([node(link.from),node(link.to)], quiet ? '#69bcff35' : '#69bcff62', 1.25);
     }
-    if (route) {
+    if (route && visible(route[0])) {
       const points = route.map(node);
       line(points, dark, 5);
       line(points, '#81ddff', 2.6);
@@ -238,6 +331,7 @@ function flightMap(canvas, controls) {
     }
     // Position the radio arcs just outside the hive and zone badges.
     for (const station of net.stations) {
+      if (!visible(station.id)) continue;
       const radius = station.id ? (mobile ? 30 : 24) : dockVisible ? (mobile ? 31 : 26) : 18;
       const color = net.blackout ? '#ff8a80' : '#8edaff';
       for (const size of [radius+4,radius+10]) {
@@ -358,12 +452,22 @@ function flightMap(canvas, controls) {
   }
 
   function drawUnit(s, d) {
+    if (s.discovery && d.state === 'done' && !d.target) {
+      disk(d.x,d.y,5,dark,'#98c9ffbc',2);
+      return;
+    }
+    if (d.state === 'watch') {
+      disk(d.x,d.y,mobile ? 9 : 7,dark,gold,2);
+      disk(d.x,d.y,mobile ? 4.5 : 3.5,gold);
+      return;
+    }
     if (s.tasks && (d.state === 'failed' || d.state === 'done')) return;
     if (d.state === 'staged' || d.state === 'waiting' || d.state === 'charging') return;
     ctx.save();
     const {x,y,state} = d;
-    const flying = state === 'flight' || state === 'returning';
-    const tint = controls.density.checked && state !== 'returning' ? spectrum[Math.round(20*d.density)] : gold;
+    const scouting = state === 'scouting';
+    const flying = state === 'flight' || state === 'returning' || scouting;
+    const tint = controls.density.checked && !scouting && state !== 'returning' ? spectrum[Math.round(20*d.density)] : gold;
     if (flying && controls.trails.checked) {
       ctx.globalAlpha = .4;
       line(trails.get(d.id), tint, 1.6);
@@ -393,7 +497,9 @@ function flightMap(canvas, controls) {
       ctx.translate(x,y);
       const goal = state === 'returning' ? s.hive : d.slot;
       ctx.rotate(d.vx || d.vy ? Math.atan2(d.vy,d.vx) : Math.atan2(goal.y-y,goal.x-x));
-      const size = controls.separation.checked ? .43 : (s.drones.length > 50 ? .74 : 1);
+      if (scouting) disk(0,0,mobile ? 24 : 19,dark,gold,2.5);
+      const size = scouting ? (mobile ? 1.65 : 1.3) :
+        controls.separation.checked ? .43 : (s.drones.length > 50 ? .74 : 1);
       ctx.scale(size,size);
       ctx.fillStyle = tint;
       ctx.lineWidth = 2.8;
@@ -415,22 +521,27 @@ function flightMap(canvas, controls) {
     }
     ctx.drawImage(base,0,0,1000,600);
     if (s.corridor) drawGate(s);
-    if (controls.routes.checked) s.zones.forEach(z => drawRoutes(s,z));
+    if (s.time - sampled >= .08) {
+      for (const d of s.drones) {
+        const history = trails.get(d.id);
+        history.push({x:d.x,y:d.y});
+        if (history.length > (d.state === 'scouting' ? 240 : 15)) history.shift();
+      }
+      sampled = s.time;
+    }
+    if (s.discovery) {
+      drawSurvey(s);
+      for (const d of s.drones) if (d.state === 'scouting') drawScan(s,d);
+    } else if (controls.routes.checked) s.zones.forEach(z => drawRoutes(s,z));
     drawHive(s);
-    s.zones.forEach(drawZone);
+    for (const z of s.zones) {
+      if (!s.discovery || z.detected) drawZone(z,Boolean(s.discovery));
+    }
     const ready = s.charging && !s.charging.dock && s.drones.some(d => d.state === 'done' && d.readyAfterCharge);
     const dockVisible = s.charging?.dock || ready;
     if (s.net && controls.radio.checked) drawNetwork(s, selectedId, dockVisible);
     if (s.tasks) relayRoutes(s);
     if (s.charging && controls.routes.checked) drawReturns(s);
-    if (s.time - sampled >= .08) {
-      for (const d of s.drones) {
-        const history = trails.get(d.id);
-        history.push({x:d.x,y:d.y});
-        if (history.length > 15) history.shift();
-      }
-      sampled = s.time;
-    }
     for (const d of s.drones) drawUnit(s,d);
     if (s.tasks) relayMarkers(s, selectedId);
     if (dockVisible) drawDock(s, ready);

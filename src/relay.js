@@ -102,14 +102,14 @@
   function fail(s, id, reason) {
     if (s.finished || !Number.isInteger(id) || id < 1 || id > s.drones.length) return false;
     const d = s.drones[id - 1];
-    if (!airborne(d) && !d.queue.length && !network.servicing(d)) return false;
+    if (d.state === 'failed' || (!s.discovery && !airborne(d) && !d.queue.length && !network.servicing(d))) return false;
     const taskId = d.taskId ?? d.queue[0];
     const task = taskId == null ? null : taskOf(s,taskId);
     s.stats.failed++;
     log(s, 'failed', d, task, reason ? {reason} : {});
     withdraw(s, d, 'failed');
     // A failure during a final charge never undoes a completed delivery.
-    if (finished(s)) {
+    if (!s.discovery && finished(s)) {
       s.finished = true;
     } else if (s.stats.failed === s.drones.length) {
       s.stranded = s.finished = true;
@@ -130,7 +130,7 @@
   }
 
   function beforeStep(s) {
-    if (s.autoFail && s.time === 8) {
+    if (s.autoFail && s.time === (s.discovery ? 20 : 8)) {
       let front = null;
       for (const d of s.drones) {
         if (d.state === 'flight' && (!front || d.x > front.x)) front = d;

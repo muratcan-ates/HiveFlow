@@ -1,14 +1,34 @@
 # HiveFlow
 
-**Bir yardım robotu yolda arızalanırsa kapsülü kim teslim eder?** HiveFlow, arıların kovan çevresindeki hareketlerinden esinlenen bir 2B afet yardımı simülasyonudur. **HiveWing** taşıyıcıları **HivePod** kapsüllerini sağlık malzemesi, içme suyu veya gıda bekleyen üç bölgeden birine götürür.
+**Yardım ihtiyacı uçuş sırasında değişirse sürü hangi bölgeye öncelik verir?** HiveFlow, arıların bilgi paylaşımından esinlenen bir 2B afet yardımı simülasyonudur. **HiveWing** robotları bölgeleri tarar, ihtiyaçları bildirir ve **HivePod** kapsüllerini sağlık malzemesi, içme suyu veya gıda bekleyen bölgelere götürür.
 
 ![İstanbul üzerinde V düzeninde uçan HiveWing robotları ve kurtarma ekiplerinin yanına inen HivePod kapsülleri. Konsept görseli.](assets/formation.webp)
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında, tek düzlemde hareket eden robotları kullanıyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 0.6 · Keşif ve yardım
+
+`index.html` dosyasını tarayıcıda aç. Kurulum veya internet gerekmez. **Keşif ve yardım** senaryosu 3 keşif robotu ve 33 taşıyıcıyla açılır. **4×** hızını seçip **Başlat** düğmesine bas.
+
+1. HF-002, ağ kesikken B bölgesinde 7 kapsüllük su ihtiyacı tespit eder. **Görevler** ekranında keşif anını ve 1,47 saniye sonra kovana ulaşan raporu incele.
+2. İlk 17 taşıyıcı 14. saniyede kalkar. 20. saniyede HF-018 arızalanır. HF-036 onun kapsülünü devralır.
+3. 22. saniyede C bölgesine 4 kapsüllük ek gıda talebi gelir. Yeni raporla toplam görev sayısı 22’den 26’ya çıkar. İkinci gruptaki 9 taşıyıcıdan 7’si C’ye gider.
+4. Aynı deneyi **Görev dağıtımı → Sırayla** ile tekrarla. Alternatif olarak, uçuş sırasında bir bölgenin **+2** düğmesine basarak iki kapsüllük ihtiyaç ekle.
+
+| Robot | İlk grup A/B/C · Dans sinyali | İlk grup A/B/C · Sırayla | İki yöntemde de teslim | Son teslim · Dans / Sırayla |
+| ---: | ---: | ---: | ---: | ---: |
+| 12 | 2/2/1 | 2/2/1 | 7/7 | 78,27 / 78,27 sn |
+| 36 | 7/6/4 | 6/6/5 | 26/26 | 78,07 / 78,03 sn |
+| 64 | 13/10/8 | 11/10/10 | 47/47 | 77,73 / 77,73 sn |
+| 100 | 19/17/13 | 17/16/16 | 76/76 | 77,87 / 77,83 sn |
+
+Karışık pil, otomatik kesinti, arıza ve ek gıda talebi açık. A sağlık, B su, C gıda bölgesidir. Dans sinyali 100 robotta ilk gruptan A’ya iki ek taşıyıcı ayırdı. Bu dört deneyde son teslim süresi kısalmadı. Teslim sayacı, kovana ulaşan raporlardaki kapsül sayısını temel alır.
+
+[Keşif modeli, dağıtım hesabı ve kapasitenin yetmediği deney](docs/kesif-ve-yardim.md)
+
 ## 0.5 · Robot ne zaman kovana dönmeli?
 
-`index.html` dosyasını tarayıcıda aç. Kurulum veya internet gerekmez. **Kovana dönüş** senaryosu 36 robot ve %48 başlangıç piliyle açılır. **4×** hızını seçip **Başlat** düğmesine bas.
+**Kovana dönüş** senaryosunu, **36** robotu ve **Düşük** başlangıç pilini (%48) seç. **4×** hızında **Başlat** düğmesine bas.
 
 1. Haberleşme 7–11. saniyeler arasında kesilir. 8. saniyede HF-036 arızalanır. Diğer robotların hiçbiri %8 pil rezervini koruyarak ek teslimat üstlenemez.
 2. HF-031, C·33 kapsülünü bulunduğu noktada bırakır. İlk uçuşlar bitince kovana döner. Haritada sarı kesikli yolu, ardından kovanın çevresindeki dolum halkasını izle.
@@ -106,6 +126,7 @@ HTML, CSS ve JavaScript ile çalışır. Test ve derleme için Node.js 20 veya �
 
 ```sh
 node --test
+node scripts/discovery-sweep.js
 node scripts/charging-sweep.js
 node scripts/charging-sweep.js --range
 node scripts/network-sweep.js
@@ -118,6 +139,7 @@ node scripts/build.js
 ```
 
 - Testler görev paylaşımını, yoğunluk ölçümünü, fren sonrası toparlanmayı ve teslimatları kontrol eder. 48 referans koşusunda iki adım arasındaki en küçük mesafe bağımsız olarak da hesaplanır.
+- Keşif taramasında 96 koşunun tamamında talep karşılandı. 384 rapor, 3.744 teslimat, 48 kurtarılan görev ve sıfır temas adımı kaydedildi. En uzun rapor bekleme süresi 1,47 saniyeydi. Radyo kaybı ve kapasite sınırı ayrıca birim testlerinde sınanır.
 - Kovana dönüş taramasında aynı 74 koşunun 72’si tam teslimle bitti. 3.827 kapsül teslim edildi ve 24 şarj tamamlandı. Tek robot arızasında ve bütün radyoların kapatıldığı arızalı koşuda birer görev açık kaldı. Ek `--range` taraması 1–100 robotun her birini düşük pille, kesintili ve kesintisiz olarak sınar.
 - Ağ ve batarya taraması 74 koşuda 3.803 teslimat, 48 kurtarılan görev ve sıfır temas adımı kaydetti. 56 koşu tam teslimle, 18 koşu beklendiği gibi eksik teslimle sonuçlandı. Program açık görevleri ve nedenlerini de denetler.
 - Görev devri taraması 130 koşuda 6.345 teslimat, 153 devir, 144 kurtarılan görev ve sıfır temas adımı kaydetti. Tek robotun arızalandığı koşuda açık görev kalması testin beklenen sonucudur.
