@@ -14,11 +14,19 @@ function flightMap(canvas, controls) {
   ctx.scale(scale, scale);
 
   const gold = '#ffc63b', warning = '#ffa265', dark = '#08172b';
+  // A fixed scale allows direct comparisons between differently sized fleets.
+  const spectrum = Array.from({ length: 21 }, (_, n) => {
+    const low = [98,206,255], mid = [166,234,202], high = [255,198,59];
+    const a = n <= 10 ? low : mid, b = n <= 10 ? mid : high;
+    const t = n <= 10 ? n / 10 : (n - 10) / 10;
+    return 'rgb(' + a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(',') + ')';
+  });
   const colors = { A: '#54e6bb', B: '#6fc6ff', C: '#c4a3ff' };
   const craft = new Path2D('M12 0 L1 3 -5 9 -4 3 -10 0 -4 -3 -5 -9 1 -3Z');
   const hex = new Path2D('M0 -16 14 -8 14 8 0 16 -14 8 -14 -8Z');
   const beam = new Path2D('M-9 -5 0 0 -9 5');
   const trails = new Map();
+  let currentRun;
   let sampled = -1;
   let focused = null;
   let mobile = false;
@@ -41,7 +49,7 @@ function flightMap(canvas, controls) {
   function chip(text, x, y, color) {
     ctx.save();
     ctx.translate(x, y);
-    const unit = mobile ? 1.36 : 1;
+    const unit = mobile ? 1.8 : 1;
     ctx.scale(unit, unit);
     const width = text.length * 9.5 + 24;
     ctx.beginPath();
@@ -93,14 +101,15 @@ function flightMap(canvas, controls) {
     ctx.setLineDash([4, 6]);
     disk(x, y, r, gradient, color + 'a6', 1.6);
     ctx.setLineDash([]);
-    disk(x, y, 24, dark, color + '70', 2);
-    disk(x, y, 18, color);
-    label(id, x, y, dark, 20);
+    const badge = mobile ? 30 : 24;
+    disk(x, y, badge, dark, color + '70', 2);
+    disk(x, y, badge - 6, color);
+    label(id, x, y, dark, mobile ? 30 : 20);
     if (delivered) {
       ctx.strokeStyle = color;
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.arc(x, y, 24, -Math.PI/2, 2 * Math.PI * delivered/demand - Math.PI/2);
+      ctx.arc(x, y, badge, -Math.PI/2, 2 * Math.PI * delivered/demand - Math.PI/2);
       ctx.stroke();
     }
     if (!mobile) {
@@ -151,8 +160,11 @@ function flightMap(canvas, controls) {
   function drawUnit(s, d) {
     ctx.save();
     const {x,y,state} = d;
+    const tint = controls.density.checked ? spectrum[Math.round(20*d.density)] : gold;
     if (state === 'flight' && controls.trails.checked) {
-      line(trails.get(d.id), gold + '65', 1.6);
+      ctx.globalAlpha = .4;
+      line(trails.get(d.id), tint, 1.6);
+      ctx.globalAlpha = 1;
     }
     if (state !== 'done' && controls.separation.checked) {
       disk(x,y,HiveEngine.RADIUS,'#fff1','#fff9');
@@ -174,27 +186,25 @@ function flightMap(canvas, controls) {
         ctx.fillRect(x-1.5,y-1.5,3,3);
       }
     } else {
-      const stop = s.disruption;
-      const held = stop && stop.id === d.id && s.time >= stop.start && s.time < stop.end;
-      if (held || d.avoiding) disk(x,y,10,warning + '26',warning,1.4);
-      if (held) chip('FREN', x, y-36, warning);
+      if (d.held) disk(x,y,10,'#ff727e55','#ff727e',2.5);
       ctx.translate(x,y);
       ctx.rotate(d.vx || d.vy ? Math.atan2(d.vy,d.vx) : Math.atan2(d.slot.y-y,d.slot.x-x));
       const size = controls.separation.checked ? .43 : (s.drones.length > 50 ? .74 : 1);
       ctx.scale(size,size);
-      ctx.fillStyle = held ? warning : gold;
+      ctx.fillStyle = tint;
       ctx.lineWidth = 2.8;
       ctx.strokeStyle = '#061427';
       ctx.stroke(craft);
       ctx.fill(craft);
-      disk(0,0,1.9,'#5c4417');
+      disk(0,0,1.9,dark);
     }
     ctx.restore();
   }
 
   function draw(s) {
     mobile = canvas.getBoundingClientRect().width < 650;
-    if (!s.time || s.time < sampled) {
+    if (s !== currentRun || s.time < sampled) {
+      currentRun = s;
       trails.clear();
       for (const d of s.drones) trails.set(d.id,[{x:d.x,y:d.y}]);
       sampled = 0;
@@ -213,9 +223,26 @@ function flightMap(canvas, controls) {
       sampled = s.time;
     }
     for (const d of s.drones) drawUnit(s,d);
+    const stop = s.disruption;
+    if (stop && s.time >= stop.start && s.time < stop.end) {
+      const d = s.drones.find(d => d.id === stop.id);
+      disk(d.x,d.y,11,dark,warning,2);
+      ctx.fillStyle = warning;
+      ctx.fillRect(d.x-5,d.y-5,3,10);
+      ctx.fillRect(d.x+2,d.y-5,3,10);
+      line([d,{x:d.x+36,y:d.y-33}],warning,1.4);
+      chip('FREN',d.x+70,d.y-36,warning);
+    }
     if (focused) {
       const d = s.drones.find(d => d.id === focused);
-      if (d) disk(d.x,d.y,15,null,'white',2);
+      if (d) {
+        if (d.state !== 'done') {
+          ctx.setLineDash([4,4]);
+          disk(d.x,d.y,HiveEngine.SENSE,'#ffffff09','#e4f5ffcc',1.5);
+          ctx.setLineDash([]);
+        }
+        disk(d.x,d.y,13,null,'white',2);
+      }
     }
   }
 

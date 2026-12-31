@@ -33,7 +33,7 @@
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v0.1</span>
+      <span class="version">v0.2.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -58,12 +58,23 @@
             <button id="expand" aria-label="Haritayı büyüt" title="Haritayı büyüt" aria-pressed="false"><svg><use href="#i-expand"/></svg></button>
           </div>
           <div id="layerPanel" hidden>
+            <label><input type="checkbox" checked id="density">Komşu yoğunluğu</label>
             <label><input type="checkbox" checked id="routes">Görev hatları</label>
             <label><input type="checkbox" checked id="trails">Uçuş izleri</label>
             <label><input type="checkbox" id="separation">Temas sınırları</label>
           </div>
-          <div class="legend"><span><b>✦</b> HiveWing</span><span><i></i> HivePod</span><span><i></i> Yakın geçiş</span></div>
-          <div id="tooltip" hidden></div>
+          <div class="legend">
+            <span id="colorKey">Seyrek <i class="spectrum"></i> Yoğun</span>
+            <span id="unitKey" hidden><b>✦</b> HiveWing</span>
+            <span><i class="pod"></i> HivePod</span>
+            <span><i class="waiting"></i> Bekleyen</span>
+          </div>
+          <div id="tooltip" hidden><strong id="tipName"></strong><div id="tipDetails"></div><div id="tipStops"></div></div>
+        </div>
+        <div class="telemetry">
+          <span title="Uçuş ve iniş durumundaki robotların yakın çevrelerindeki yoğunluk puanlarının ortalaması">Ort. yoğunluk <b id="neighbors">—</b></span>
+          <span title="Son kontrolün şu anda beklettiği robot sayısı">Bekleyen <b id="waiting">0</b></span>
+          <span title="Son kontrolün aynı anda beklettiği en yüksek robot sayısı">Maks. bekleyen <b id="peak">0</b></span>
         </div>
         <div class="timeline">
           <button id="play" class="primary"><svg><use href="#i-play"/></svg><span>Başlat</span></button>
@@ -81,25 +92,30 @@
           <option value="balanced">Dengeli dağıtım</option>
           <option value="urgent">A bölgesi öncelikli</option>
           <option value="corridor">Dar geçit</option>
-          <option value="braking">Ani yavaşlama</option>
+          <option value="braking" selected>Ani yavaşlama</option>
         </select><svg><use href="#i-chevron"/></svg></div>
         <p id="summary"></p>
         <div class="field" id="size">Robot sayısı</div>
         <div class="counts" role="group" aria-labelledby="size">
           <button data-count="12" aria-pressed="false">12</button>
-          <button data-count="36" aria-pressed="true">36</button>
+          <button data-count="36" aria-pressed="false">36</button>
           <button data-count="64" aria-pressed="false">64</button>
-          <button data-count="100" aria-pressed="false">100</button>
+          <button data-count="100" aria-pressed="true">100</button>
         </div>
-        <label class="switch"><span>Yaklaşma tepkisi</span><input type="checkbox" role="switch" id="adaptive" checked></label>
-        <p class="hint" id="reaction">Robotlar yaklaşan komşularına göre hızlarını ve yönlerini ayarlar.</p>
+        <div class="field" id="model">Yaklaşma tepkisi</div>
+        <div class="counts responses" role="group" aria-labelledby="model" aria-describedby="reaction">
+          <button data-response="density" aria-pressed="true">Yoğunluğa göre</button>
+          <button data-response="fixed" aria-pressed="false">Sabit</button>
+          <button data-response="off" aria-pressed="false">Kapalı</button>
+        </div>
+        <p class="hint" id="reaction"></p>
         <div class="zones-title"><h2>Yardım bölgeleri</h2><span id="percent">%0</span></div>
         <div id="zones"></div>
       </aside>
       <section class="metrics panel" aria-label="Simülasyon verileri">
-        <div><svg><use href="#i-flight"/></svg><span>Taşıyıcı</span><strong id="flying">36</strong></div>
+        <div><svg><use href="#i-flight"/></svg><span>Taşıyıcı</span><strong id="flying">100</strong></div>
         <div><svg><use href="#i-save"/></svg><span>İnişte</span><strong id="dropping">0</strong></div>
-        <div><svg><use href="#i-hex"/></svg><span>Teslim</span><strong><span id="landed">0</span><small id="outof"> / 36</small></strong></div>
+        <div><svg><use href="#i-hex"/></svg><span>Teslim</span><strong><span id="landed">0</span><small id="outof"> / 100</small></strong></div>
         <div><svg><use href="#i-distance"/></svg><span>En az aralık</span><strong><span id="distance">32</span><small> br</small></strong></div>
         <div title="Son denetimin durdurduğu robot adımı sayısı"><svg><use href="#i-pause"/></svg><span>Müdahale</span><strong id="holds">0</strong></div>
         <div><svg><use href="#i-shield"/></svg><span>Temas</span><strong id="contacts">0</strong></div>
@@ -111,11 +127,11 @@
   </main>
   <dialog id="results" aria-labelledby="resultsTitle">
     <article>
-      <h2 id="resultsTitle">Yaklaşma tepkisini karşılaştır</h2>
+      <form method="dialog"><button aria-label="Kapat" title="Kapat"><svg><use href="#i-close"/></svg></button></form>
+      <h2 id="resultsTitle">Tepki karşılaştırması</h2>
       <p id="conditions"></p>
       <div id="breakdown" aria-live="polite"></div>
-      <p>İki deney de aynı konum ve görevlerle başlar. Son kontrol her ikisinde de çalışır. Bir müdahale, bir robotun bir zaman adımı boyunca bekletilmesidir.</p>
-      <form method="dialog"><button class="primary">Kapat</button></form>
+      <p class="interpretation">Başlangıç konumları, görevler ve son mesafe kontrolü aynıdır. Her müdahale, son kontrolün bir robotu bir adım bekletmesidir. Robotların kendi yavaşlamaları bu sayıya dahil değildir.</p>
     </article>
   </dialog>
   <dialog id="guide" aria-labelledby="guideTitle">
@@ -127,11 +143,13 @@
       <h3>01 &nbsp; Görev paylaşımı</h3>
       <p>Arıların verimli kaynaklara daha çok toplayıcı çekmesinden esinlendik. Başlangıçta bölgeler ihtiyaç, öncelik ve uzaklığa göre araç çeker. Planlayıcı her kapsüle benzersiz bir yer ayırır, sonra rotaları kısaltmak için eşleşmeleri gözden geçirir.</p>
       <h3>02 &nbsp; Yaklaşan komşular</h3>
-      <p>Öndeki arının görüntüsü hızla büyüyorsa aradaki mesafe hızla kapanıyor olabilir. Model, konumlardan ve hızlardan bu büyümeyi tahmin eder. Yakın geçiş öngören robotlar yavaşlar veya yana açılır. Turuncu halkalar tepkiyi gösterir.</p>
+      <p>Öndeki arının görüntüsü hızla büyüyorsa aradaki mesafe hızla kapanıyor olabilir. Model, konumlardan ve hızlardan bu büyümeyi tahmin eder. Yakın geçiş öngören robotlar yavaşlar veya yana açılır.</p>
+      <p>Her robot 55 birimlik yarıçap içindeki komşularını sayar. Yakın komşular yoğunluk puanına daha fazla katkı yapar. Puan %100’e yaklaştıkça robotun rengi maviden sarıya döner. Bir robotun algı alanını ve bekleme sayısını görmek için üzerine gel veya dokun.</p>
+      <p><b>Yoğunluğa göre</b> seçeneğinde robot önündeki en kısıtlayıcı komşuyu dikkate alır. Kalabalıkta daha erken yavaşlar ve daha az yana açılır. <b>Sabit</b> seçeneğinde önceki sürümdeki gibi yaklaşan komşuların itme etkileri toplanır. <b>Kapalı</b> seçildiğinde robotlar yerel tepki vermez.</p>
       <h3>03 &nbsp; Ayrı bir son kontrol</h3>
-      <p>Her adımda iki merkezin çizdikleri yollar boyunca birbirine en çok ne kadar yaklaşacağı kontrol edilir. 12 birimlik temas sınırına fazla yaklaşacak hareketler bekletilir. Yaklaşma tepkisini kapatsan da bu kontrol çalışır.</p>
+      <p>Her adımda iki merkezin birbirine en çok ne kadar yaklaşacağı kontrol edilir. 12 birimlik temas sınırına fazla yaklaşacak hareketler bekletilir. Kırmızı halkalar bu robotları gösterir. Öndeki robotun senaryo gereği durması ayrı bir olaydır. Yaklaşma tepkisini kapatsan da son kontrol çalışır.</p>
       <h3>Kendin dene</h3>
-      <p>“Ani yavaşlama” senaryosunu 36 robotla çalıştır. “Karşılaştır” ile aynı görevin iki sonucunu yan yana gör. En küçük mesafeyi, koruma müdahalelerini ve teslimat süresini karşılaştır. Sonuçlar gerçek uçuş güvenliğini göstermez.</p>
+      <p>“Ani yavaşlama” senaryosunda “Karşılaştır” düğmesine bas. Önce 100, sonra 36 robotla üç modelin bekleme sayılarını ve teslimat sürelerini karşılaştır. Sonuçlar gerçek uçuş güvenliğini göstermez.</p>
       <div class="sources"><a href="https://pubmed.ncbi.nlm.nih.gov/41953967/" target="_blank" rel="noreferrer">Kovan trafiği ↗</a><a href="https://pubmed.ncbi.nlm.nih.gov/38531412/" target="_blank" rel="noreferrer">Yaklaşma davranışı ↗</a><a href="https://doi.org/10.1007/BF00175101" target="_blank" rel="noreferrer">Görev paylaşımı ↗</a></div>
     </article>
   </dialog>

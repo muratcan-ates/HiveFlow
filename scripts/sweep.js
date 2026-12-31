@@ -64,28 +64,49 @@ function run(options) {
   assert.equal(s.zones.reduce((sum, z) => sum + z.delivered, 0), count, label);
   for (const z of s.zones) assert.equal(z.delivered, z.demand, label);
   // Pairwise minima use the engine's swept metric. tests/engine.test.js also
-  // measures these independently for 32 selected runs.
+  // measures these independently for 48 selected runs.
   assert.equal(s.stats.collisions, 0, label);
   assert.ok(s.stats.minDistance > 2 * RADIUS, label);
   assert.equal(Number.isFinite(s.stats.minDistance), count > 1, label);
+  assert.equal(s.stats.interventions, s.drones.reduce((n, d) => n + d.holds, 0), label);
+  assert.equal(s.stats.blocked, s.drones.filter(d => d.holds > 0).length, label);
+  assert.ok(s.stats.maxHeld <= s.stats.blocked, label);
   return { ...s.stats, duration: s.time, clearance };
 }
 
+const modes = ['off', 'fixed', 'density'];
+const braking = Object.fromEntries(modes.map(m => [m, { holds: 0, min: Infinity, time: 0 }]));
+let faster = 0, slower = 0;
 let runs = 0, drops = 0, contacts = 0, longest = 0, closest = Infinity, margin = Infinity;
 for (const scenario of scenarios) {
   for (let count = 1; count <= 100; count++) {
-    for (const adaptive of [false, true]) {
-      const result = run({ scenario, count, adaptive });
+    const results = {};
+    for (const mode of modes) {
+      const result = run({ scenario, count, mode });
+      results[mode] = result;
       runs++;
       drops += result.delivered;
       contacts += result.collisions;
       longest = Math.max(longest, result.duration);
       closest = Math.min(closest, result.minDistance);
       margin = Math.min(margin, result.clearance);
+      if (scenario === 'braking') {
+        braking[mode].holds += result.interventions;
+        braking[mode].min = Math.min(braking[mode].min, result.minDistance);
+        braking[mode].time += result.duration;
+      }
+    }
+    if (scenario === 'braking') {
+      if (results.density.duration < results.fixed.duration) faster++;
+      if (results.density.duration > results.fixed.duration) slower++;
     }
   }
-  console.log(`${scenario} · 200/200`);
+  console.log(`${scenario} · ${100 * modes.length} koşu`);
 }
 console.log(`${runs} koşu tamamlandı · ${drops} teslimat · ${contacts} temas adımı`);
 console.log(`En uzun süre ${longest.toFixed(2)} sn · En küçük merkez mesafesi ${closest.toFixed(6)} birim`);
 console.log(`Harita sınırları korundu · Geçitte kalan en dar pay ${margin.toFixed(6)} birim`);
+for (const [mode, b] of Object.entries(braking)) {
+  console.log(`Ani fren · ${mode} · ortalama ${(b.time / 100).toFixed(3)} sn · ${b.holds} müdahale · en az ${b.min.toFixed(6)} birim`);
+}
+console.log(`Ani fren · uyarlı model sabite göre ${faster} daha hızlı, ${100 - faster - slower} eşit, ${slower} daha yavaş`);

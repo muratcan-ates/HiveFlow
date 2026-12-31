@@ -140,12 +140,12 @@ function observeMinimum(s) {
 }
 
 for (const scenario of ['balanced', 'urgent', 'corridor', 'braking']) {
-  test(scenario + ' completes all reference fleet sizes with and without steering', () => {
+  test(scenario + ' completes all reference fleet sizes in all three modes', () => {
     for (const count of [12, 36, 64, 100]) {
-      for (const adaptive of [true, false]) {
-        const s = create({ scenario, count, adaptive });
+      for (const mode of ['fixed', 'off', 'density']) {
+        const s = create({ scenario, count, mode });
         const observed = observeMinimum(s);
-        assert.ok(s.finished, JSON.stringify({ scenario, count, adaptive, stats: s.stats }));
+        assert.ok(s.finished, JSON.stringify({ scenario, count, mode, stats: s.stats }));
         assert.ok(observed > 2 * RADIUS);
         assert.ok(Math.abs(s.stats.minDistance - observed) < 1e-7);
         assert.equal(s.stats.collisions, 0);

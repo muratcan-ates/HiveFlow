@@ -4,6 +4,8 @@
 
   const DT = 1 / 30;
   const RADIUS = 6;
+  const SENSE = 55;
+  const RELAX_TICKS = Math.round(1 / DT);
   const STOP = { x: 0, y: 0 };
   const MAX_STEP = 75 * DT;
   const DIAMETER = 2 * RADIUS;
@@ -110,10 +112,10 @@
     return frames;
   }
 
-  // Compute looming from relative velocity and position. For a small apparent
+  // Keep the original controller as a baseline. For a small apparent
   // size proportional to 1/d, the fractional growth rate is -d'/d. Only
   // closing neighbors with a small predicted miss distance cause a response.
-  function steer(drones, moves, controls) {
+  function fixedSteer(drones, moves, controls) {
     for (let i = 0; i < drones.length; i++) {
       const a = drones[i];
       if (a.state === 'done') continue;
@@ -121,7 +123,7 @@
         const b = drones[j];
         if (b.state === 'done') continue;
         const x = a.x - b.x, y = a.y - b.y, d2 = x * x + y * y;
-        if (d2 > 55 ** 2 || d2 === 0) continue;
+        if (d2 > SENSE ** 2 || d2 === 0) continue;
         const u = a.vx - b.vx, v = a.vy - b.vy;
         const closing = -(x * u + y * v);
         if (closing <= 0) continue;
@@ -159,8 +161,88 @@
     });
   }
 
+  // Sample exactly once per state. A peer at the edge contributes no weight.
+  // The observer's own ID, swarm size, destinations and scenario are irrelevant.
+  function sense(drones) {
+    for (const d of drones) d.neighbors = d.density = 0;
+    for (let i = 0; i < drones.length; i++) {
+      const a = drones[i];
+      if (a.state === 'done') continue;
+      for (let j = 0; j < i; j++) {
+        const b = drones[j];
+        if (b.state === 'done') continue;
+        const d2 = dist2(a, b);
+        if (d2 > SENSE * SENSE) continue;
+        const weight = 1 - Math.sqrt(d2) / SENSE;
+        a.neighbors++;
+        b.neighbors++;
+        a.density += weight;
+        b.density += weight;
+      }
+    }
+    for (const d of drones) d.density = Math.min(1, d.density / 5);
+  }
+
+  // Use the tightest forward constraint rather than summing pairwise pushes.
+  // Read only the previous state, never a peer's partially updated move.
+  function densitySteer(drones, moves, controls, densityOverride) {
+    for (let i = 0; i < drones.length; i++) {
+      const a = drones[i], m = moves[i], c = controls[i];
+      if (a.state !== 'flight') continue;
+      const speed = Math.hypot(m.x, m.y) / DT;
+      if (!speed) {
+        c.stall = Math.max(0, c.stall - 1);
+        continue;
+      }
+      const ex = m.x / (DT * speed), ey = m.y / (DT * speed);
+      const rho = densityOverride ?? a.density;
+      // Peers crossing obliquely can both see the other as their leader.
+      // Relax only the extra buffer over a second of stalled following.
+      // The guard and the minimum preferred spacing remain unchanged.
+      const spacing = DIAMETER + 2 + 2 * rho * (1 - c.stall / RELAX_TICKS);
+      const headway = 0.2 + 0.3 * rho;
+      let looming = 0, cap = speed, side = 0;
+      for (const b of drones) {
+        if (a === b || b.state === 'done') continue;
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d2 = dx * dx + dy * dy;
+        const along = dx * ex + dy * ey;
+        if (d2 > SENSE * SENSE || along <= 0) continue;
+        const u = a.vx - b.vx, v = a.vy - b.vy;
+        const closure = dx * u + dy * v;
+        if (closure > 0) {
+          const t = Math.min(3, closure / (u * u + v * v));
+          const miss = Math.hypot(dx - t * u, dy - t * v);
+          const risk = clamp((28 - miss) / 14, 0, 1) * Math.min(1, 4 * closure / d2);
+          looming = Math.max(looming, risk);
+        }
+
+        // Distance along our path to the near edge of the peer's buffer.
+        const cross = dx * ey - dy * ex;
+        if (Math.abs(cross) >= spacing) continue;
+        const gap = along - Math.sqrt(spacing * spacing - cross * cross);
+        const leadSpeed = b.vx * ex + b.vy * ey;
+        const candidate = Math.max(0, leadSpeed + gap / headway);
+        if (candidate >= cap) continue;
+        cap = candidate;
+        // No sidestep against a stopped leader or one already at cruise limit.
+        // Taper the correction at both ends and in a crowded neighborhood.
+        const ratio = clamp(leadSpeed * DT / MAX_STEP, 0, 1);
+        const passing = clamp(5 * (Math.min(ratio, 1 - ratio) - 0.15), 0, 1);
+        side = passing * (cross / spacing) * Math.min(DIAMETER * (1 - rho * 0.5), speed - cap);
+      }
+      c.stall = clamp(c.stall + (cap < 1 && speed > 1 ? 1 : -1), 0, RELAX_TICKS);
+      c.risk += (looming - c.risk) * DT / 0.4;
+      const approach = speed * (1 - 0.08 * c.risk * (1 - rho));
+      if (approach <= cap) { cap = approach; side = 0; }
+      m.avoiding = cap < speed - 0.05;
+      m.x = (ex * cap - ey * side) * DT;
+      m.y = (ey * cap + ex * side) * DT;
+    }
+  }
+
   // A temporary external disturbance acts on the same leader and at the same
-  // time in both modes. Bound catch-up speed for every drone after a delay.
+  // time in all modes. Bound catch-up speed for every drone after a delay.
   function limit(s, moves) {
     const pause = s.disruption;
     moves.forEach((m, i) => {
@@ -200,6 +282,7 @@
             if (!m.x && !m.y) continue;
             m.x = m.y = 0;
             m.avoiding = true;
+            m.heldBy = s.drones[k === i ? j : i].id;
             changed = true;
             s.stats.interventions++;
           }
@@ -228,11 +311,20 @@
       }
       return m;
     });
-    if (s.adaptive) steer(s.drones, moves, controls);
+    if (s.mode === 'fixed') fixedSteer(s.drones, moves, controls);
+    if (s.mode === 'density') densitySteer(s.drones, moves, controls, s.densityOverride);
     if (s.disruption) limit(s, moves);
     guard(s, moves);
+    let held = 0;
     s.drones.forEach((d, i) => {
       const m = moves[i];
+      d.heldBy = m.heldBy ?? null;
+      d.held = d.heldBy !== null;
+      if (d.held) {
+        if (!d.holds) s.stats.blocked++;
+        d.holds++;
+        held++;
+      }
       if (m.avoiding && !d.avoiding) s.stats.avoidances++;
       d.avoiding = m.avoiding;
       d.x += m.x;
@@ -249,18 +341,37 @@
           s.stats.delivered++;
         }
       }
+      // A speed cap may stop a courier without triggering the guard. Track
+      // near-stationary flight from brake onset through the last delivery.
+      const pause = s.disruption;
+      if (pause && s.time >= pause.start && d.state === 'flight' &&
+          (d.id !== pause.id || s.time >= pause.end) && d.vx * d.vx + d.vy * d.vy < 1) {
+        s.stats.slowSteps++;
+      }
     });
+    s.stats.maxHeld = Math.max(s.stats.maxHeld, held);
+    sense(s.drones);
     s.finished = s.stats.delivered === s.drones.length;
   }
 
-  function create({ count = 36, scenario = 'balanced', adaptive = true } = {}) {
+  function create({ count = 36, scenario = 'balanced', adaptive, mode, densityOverride = null } = {}) {
     if (!Number.isInteger(count) || count < 1 || count > 100) {
       throw new RangeError('count must be an integer from 1 to 100');
     }
     if (!['balanced', 'urgent', 'corridor', 'braking'].includes(scenario)) {
       throw new RangeError('Unknown scenario');
     }
-    if (typeof adaptive !== 'boolean') throw new TypeError('adaptive must be a boolean');
+    // Explicit legacy adaptive flags reproduce the v0.1 experiments.
+    if (adaptive !== undefined) {
+      if (typeof adaptive !== 'boolean') throw new TypeError('adaptive must be a boolean');
+      if (mode !== undefined) throw new TypeError('Choose mode or adaptive, not both');
+      mode = adaptive ? 'fixed' : 'off';
+    }
+    if (mode === undefined) mode = 'density';
+    if (!['density', 'fixed', 'off'].includes(mode)) throw new RangeError('Unknown mode');
+    // Hold density constant only for controlled experiments. Sensing stays live.
+    if (densityOverride !== null && (mode !== 'density' || !Number.isFinite(densityOverride) ||
+      densityOverride < 0 || densityOverride > 1)) throw new RangeError('Invalid density override');
     const zones = ZONES.map(z => ({ ...z }));
     const pitch = Math.min(32, 208 / Math.sqrt(count));
     const start = lattice(HIVE, count, pitch, 1);
@@ -268,18 +379,21 @@
     const slots = frames[frames.length - 1].points;
     const drones = start.map((p, i) => ({
       id: i + 1, ...p, vx: 0, vy: 0, slot: slots[i], target: slots[i].target,
-      state: 'flight', progress: 0, avoiding: false,
+      state: 'flight', progress: 0, avoiding: false, held: false, heldBy: null, holds: 0,
+      neighbors: 0, density: 0,
     }));
+    sense(drones);
     const front = drones.reduce((a, b) => {
       if (a.x !== b.x) return a.x > b.x ? a : b;
       return Math.abs(a.y - HIVE.y) <= Math.abs(b.y - HIVE.y) ? a : b;
     });
     const stats = { collisions: 0, minDistance: count === 1 ? Infinity : pitch,
-      delivered: 0, avoidances: 0, interventions: 0 };
-    const controls = drones.map(() => ({ dx: 0, dy: 0, brake: 0, risk: 0 }));
+      delivered: 0, avoidances: 0, interventions: 0, blocked: 0, maxHeld: 0, slowSteps: 0 };
+    const controls = drones.map(() => ({ dx: 0, dy: 0, brake: 0, risk: 0, stall: 0 }));
     let ticks = 0, remainder = 0;
     const s = {
-      time: 0, drones, zones, stats, scenario, adaptive, hive: { ...HIVE },
+      time: 0, drones, zones, stats, scenario, mode, adaptive: mode !== 'off', densityOverride,
+      hive: { ...HIVE },
       disruption: scenario === 'braking' ? { id: front.id, start: 9, end: 11.5 } : null,
       corridor: scenario === 'corridor' ? { ...GATE } : null, finished: false,
       step(seconds = DT) {
@@ -295,7 +409,7 @@
     return s;
   }
 
-  const api = { create, sweptDistance2, DT, RADIUS };
+  const api = { create, sweptDistance2, DT, RADIUS, SENSE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else globalThis.HiveEngine = api;
 })();

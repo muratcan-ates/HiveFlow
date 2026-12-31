@@ -1,4 +1,4 @@
-# HiveFlow 0.1 modelinin sınırları ve ölçüm yöntemi
+# HiveFlow 0.2 modelinin sınırları ve ölçüm yöntemi
 
 ## Görev ataması
 
@@ -22,9 +22,38 @@ Bir komşunun görüntüsü hızla büyüdüğünde arıların verdiği tepkiyi 
 göreli büyüme = −(r · v) / (r · r)
 ```
 
-Pozitif değer aralığın kapandığını gösterir. Motor 55 birim içindeki yaklaşan komşuların, hızları değişmezse önümüzdeki en fazla 3 saniye boyunca ne kadar yakın geçeceğine bakar. Tahmin edilen aralık ve yaklaşma oranı birlikte yavaşlama ve uzaklaşma tepkisini belirler. Kısa süreli hız dalgalanmalarını azaltmak için tepki yumuşatılır. Öndeki tek bir robotun durması yalnızca ani yavaşlama senaryosundaki deney koşuludur.
+Pozitif değer aralığın kapandığını gösterir. Motor yaklaşan iki komşunun hızları değişmezse önümüzdeki en fazla 3 saniye içinde ne kadar yakın geçeceklerini tahmin eder. Ani yavaşlama deneyinde başlangıçta en önde bulunan bir robot 9. saniyede durur. Simülasyon zamanı 11,5 saniyeye ulaştığında yoluna devam edebilir. Bu deneyde gecikmeyi kapatan robotların hızı 75 birim/sn ile sınırlıdır.
 
-Arı çalışmalarından gelen fikir yerel tepki ve kaynak çekiciliğidir. Formasyon, katsayılar, merkezi planlama, zamanlama ve son kontrol bu yazılımın tasarım kararlarıdır. Bu değerler biyolojik sabitler veya fiziksel uçuş parametreleri değildir.
+## Yoğunluğa göre tepki
+
+**Sabit (0.1)** model, 55 birim içindeki yaklaşan komşuların uzaklaştırma vektörlerini toplar. Her bileşeni sınırlar ve yumuşatır. Öndeki riskli komşular için fren uygular. **Kapalı** modda kılavuz hareketi yerel düzeltme olmadan son denetime gider. **Yoğunluğa göre (0.2)** modu aşağıdaki sırayla karar verir.
+
+1. Her robot, teslimatını henüz tamamlamayan ve kendisine en çok 55 birim uzaktaki diğer robotları sayar. Her komşunun puana katkısı mesafeyle doğrusal azalır. Tam sınırdaki komşu sayılır ve sıfır ağırlık alır. Uçuş ve inişteki robotlar gözlenir. Bir sonraki karar aynı zaman adımına ait konumlar ve hızlarla verilir.
+2. Kılavuzun istediği ilerleme yönünde komşunun öne doğru uzaklığı **a** ve yana uzaklığı **b** hesaplanır. Yalnızca öndeki ve takip payının içine doğru ilerlenen komşular ileri hızı sınırlayabilir. Birden çok sınır varsa en düşük hız tavanı seçilir.
+3. Ek takip payı, duraklama yokken seyrek ortamda sıfırdan kalabalıkta 2 birime kadar büyür. Takip süresi 0,2 ile 0,5 saniye arasında değişir. Böylece aynı kapanan boşlukta robot daha kalabalık bir ortamda daha erken yavaşlayabilir.
+4. Yandan kesişen iki robot birbirini önde görebilir. Kılavuzun istediği hız 1 birim/sn üzerindeyken tavan 1 birim/sn altına düşerse robot her adımda ek payın 1/30’unu geri alır. Diğer adımlarda aynı hızda eski paya döner. Bu ayar sadece ek 0–2 birimlik payı etkiler. Son denetimin 12,1 birimlik sınırı her zaman aynıdır.
+
+```text
+ρ = min(1, Σ(1 − uzaklık / 55) / 5)
+takip payı R = 14 + 2ρ × (1 − birikmiş duraklama adımı / 30)
+takip süresi T = 0,2 + 0,3ρ
+kalan boşluk = a − √(R² − b²)                 (a > 0 ve |b| < R)
+ileri hız tavanı = max(0, komşunun ileri hızı + kalan boşluk / T)
+```
+
+Örneğin 27,5 birim uzaktaki tek bir komşunun yoğunluk puanına katkısı 0,1’dir. On komşu aynı uzaklıkta olursa puan 1’e ulaşır. Puan bir doluluk yüzdesi olarak ölçülmedi. Arayüzdeki %100, seçilen ölçeğin üst sınırıdır.
+
+Yaklaşma riski yumuşatılarak seyrek ortamlarda küçük bir ek fren oluşturur. Öndeki bir araç hız tavanını belirlerken, aracın hareketine ve yanal uzaklığa göre sınırlı bir yan hareket de uygulanabilir. Duran komşuya karşı bu yan hareket sıfırdır. Kalabalık arttıkça izin verilen yan hareket azalır. İleri hız tavanı sadece ileri bileşen içindir.
+
+`create({ count: 100, scenario: 'braking', mode: 'density' })` varsayılan uyarlı modeli kullanır. Diğer seçenekler `fixed` ve `off` değerleridir. Eski kodlardaki açık `adaptive: true` ve `adaptive: false` seçimleri sırasıyla `fixed` ve `off` ile eşleşir. `mode` ve `adaptive` birlikte verilemez. Deneylerde `densityOverride` ile 0–1 arasında sabit bir girdi seçilebilir. Komşu puanlarının ölçümü bu durumda da sürer.
+
+## Araştırmayla bağlantı
+
+- [Arı davranışı araştırmaları](ari-davranisi.md) geçici lider takibi, yaklaşma tepkisi ve kaynak çekiciliği için başlangıç noktası oldu.
+- [Soma ve arkadaşları (2023)](https://arxiv.org/abs/2307.08568) yoğunluğu değişen ortamlarda robotların hareket ve haberleşme sıkışıklığını ayrı ayrı ele aldı. HiveFlow yalnızca hareketteki gecikmeyi inceler.
+- [Tordeux, Chraibi ve Seyfried (2015)](https://arxiv.org/abs/1512.05597) yaya trafiğinde çap ve zaman aralığına bağlı bir hız modeli inceledi. HiveFlow’un takip süresi ile boşluğu birlikte kullanması bu yaklaşımdan esinlendi. Buradaki göreli hız, yoğunluk ağırlıkları, yan hareket ve duraklama kuralı simülasyona özgüdür.
+
+Katsayılar, merkezi planlama, zamanlama ve son kontrol mühendislik tercihleridir. Gerçek robotlardan veya arılardan ölçülmediler. Komşular tüm çiftler taranarak bulunur. Tek bir taramada incelenen çift sayısı n(n−1)/2 olur. Son kontrol gerektiğinde tekrar yapılır. Bu sürümde performans ölçüsü görev süresi ve beklemelerdir. Tarayıcının kare hızı ayrı bir ölçümdür.
 
 ## Son kontrol ve teslimat
 
@@ -37,7 +66,9 @@ Hedef yuvasına bir birimden fazla uzak kalmayan taşıyıcı iniş durumuna ge�
 - **En az aralık** uygulanan hareketler boyunca iki robot merkezinin en küçük ayrımıdır. Harita birimlerinin metre karşılığı yoktur.
 - **Müdahale** son kontrolün beklettiği robot adımlarının toplamıdır. Bir robotun bir saniye boyunca her adımda durdurulması 30 müdahale sayılabilir.
 - **Temas** en az bir çiftin temas ettiği zaman adımlarını sayar. İkonların boyutu ekran okunabilirliği için abartılıdır. Sınırları görmek için katman menüsünden temas sınırlarını aç.
-- **Karşılaştır** aynı ayarların iki bağımsız kopyasında yerel tepkiyi açıp kapatır. Her iki koşuda da komşu bilgisi kusursuz kabul edilir. Arayüzdeki simülasyon bu sırada duraklar.
-- **CSV** ilk anı, simülasyonun her yeni saniyesinde görüntülenen ilk örneği ve indirme anını içerir. Tablolarda virgül ondalık ayracı, CSV’de noktalı virgül sütun ayracıdır.
+- **Bekleyen** son kontrolün o an durdurduğu robot sayısıdır. En yüksek değer, aynı adımda durdurulan en çok robotu gösterir. Görev boyunca en az bir kez durdurulan farklı robotlar ayrıca sayılır.
+- **Yavaş uçuş** tüm robotların frenin başlangıcından son teslime kadar 1 birim/sn altında uçtuğu adımların toplamının 30’a bölünmesiyle hesaplanır. Zorunlu duruş ve kapsül inişleri hariçtir. Yalnızca ani yavaşlama deneyinde raporlanır. Bir robot son kontrolün müdahalesi olmadan da yavaşlayabilir.
+- **Karşılaştır** üç modeli aynı başlangıçtan çalıştırır. Arayüzdeki uçuş bu sırada duraklar. Saniyelik grafikte üç çizim aynı ölçeği kullanır.
+- **CSV** ilk anı, simülasyonun her yeni saniyesinde görüntülenen ilk örneği ve indirme anını içerir. Ondalık ayracı virgül, sütun ayracı noktalı virgüldür. Tepki sütunu `density`, `fixed` veya `off` değerini alır. Tüm robotlar teslimatı bitirdiğinde etkin robot olmadığı için ortalama yoğunluk alanı boş kalır.
 
-Referans taramasında 800 sabit koşuda 40.400 kapsül teslim edildi. En uzun görev 33 simülasyon saniyesi sürdü. En düşük merkez mesafesi yaklaşık 12,100009 birimdi. Bu sonuç son denetimin 12,1 birimlik sınırına çok yakındır. Sıfır temas görülmesini geniş bir güvenlik payı olarak yorumlamamak gerekir.
+[1–100 arası taramada](../scripts/sweep.js) 1.200 koşuda 60.600 kapsül teslim edildi. En uzun görev 33 simülasyon saniyesi sürdü. En küçük merkez mesafesi yaklaşık 12,100009 birimdi. Bu sonuç son denetimin 12,1 birimlik sınırına çok yakındır. Sıfır temas görülmesi geniş bir güvenlik payı anlamına gelmez.
