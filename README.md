@@ -6,6 +6,26 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında, tek düzlemde hareket eden robotları kullanıyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 1.0 · Kovanlar arasındaki bağlantı kesilirse
+
+**K1 ve K2’nin göremediği 10 yeni gıda talebi ne olacak?** K3 raporu yerel kaydına alır. Her kovan kendi robotlarına görev verir. Bağlantı kurulduğunda üçü de aynı görevleri ve teslimatları görür.
+
+1. Tarayıcıda `index.html` dosyasını aç. **Arıza deneyi → Kovanlar arası kesinti** seç. **Başlat** düğmesine bas.
+2. 25. saniye civarında duraklat. **Görevler → Kovan kayıtları** tablosunda K1 ve K2’nin 90, K3’ün 100 görev bildiğini kontrol et. Harita ve genel sayaçlar bütün sürüyü gösterir.
+3. **Sonuca git** ile deneyi bitir. **Görevler → Kovan bağlantısı** filtresinde yerel atamaları ve 150. saniyedeki birleşmeyi incele.
+
+36 robotlu deneyde kesinti boyunca **22 teslimat** tamamlandı. Arızalanan taşıyıcının kapsülünü aynı kovandan bir robot devraldı. Bağlantı dönünce **43 farklı görev kaydı** eşitlendi. Sonuçta 100 kapsülün tamamı birer kez teslim edildi.
+
+| 100 robot, 1.000 kapsül, 12 şarj noktası | Kesintide teslim | Son teslim | Operasyon sonu |
+|---|---:|---:|---:|
+| Kovanlar bağlı | 0 | 756,40 sn | 775,97 sn |
+| 12–150 sn arası ayrı | 53 | 827,43 sn | 853,80 sn |
+| Üç ayrı kesinti | 134 | 877,60 sn | 898,23 sn |
+
+Yerel çalışma sırasında robotlar kendi kovanlarına döner ve her görevi tek bir kovan yönetir. İlgili kovanda uygun taşıyıcı kalmazsa o görev bekleyebilir. Standart planda **Bağlantıyı kes** ve **Yeniden bağla** düğmeleriyle farklı anları deneyebilirsin. Yerel işler tükenince simülasyon duraklar. Eşitlemeden sonra **Devam** ile koşuyu tamamla.
+
+[Kesinti modeli, deney koşulları ve 12 karşılaştırma](docs/kovan-kesintisi.md)
+
 ## 0.9 · Üç kovanla yardım dağıtımı
 
 **Bir kovan yükleme sırasında kapanırsa ne olur?** K2’deki 11 taşıyıcı yerde bekler. İkinci grupta K1 dört, K3 iki görevi devralır. K2 açılmadan önce altı yükleme de yeni sahibine atanır. Bu deneyde 100 kapsülün sonuncusu 272,00 saniyede teslim edildi. Dönüş ve şarjla birlikte operasyon 291,87 saniye sürdü.
@@ -184,6 +204,7 @@ HTML, CSS ve JavaScript ile çalışır. Test ve derleme için Node.js 20 veya �
 
 ```sh
 node --test
+node scripts/partition-sweep.js
 node scripts/hive-sweep.js
 node scripts/resilience.js
 node scripts/operation-sweep.js
@@ -200,6 +221,7 @@ node scripts/build.js
 ```
 
 - Testler görev paylaşımını, yoğunluk ölçümünü, fren sonrası toparlanmayı ve teslimatları kontrol eder. 48 referans koşusunda iki adım arasındaki en küçük mesafe bağımsız olarak da hesaplanır.
+- Kovanlar arası iletişim taraması, bağlı çalışma ile üç kesinti düzenini karşılaştırır. 12 koşuda 8.400 teslimat tamamlandı. Çift teslim veya temas adımı görülmedi.
 - Çoklu kovan taraması aynı toplam kapasiteyle iki dönüş kuralını ve K2 kesintisini sınar. 13 koşuda 10.300 teslimat ve sıfır temas adımı kaydedildi. Her görev kimliği kendi koşusunda yalnızca bir kez teslim edildi.
 - Sürekli operasyon taraması dört filo boyutunu, dört şarj düzenini ve 1.000 kapsüllük iki koşuyu kapsar. Görev kimlikleri, teslimatlar, dönüşler, şarj sırası ve bekleme süreleri olay kayıtlarıyla karşılaştırılır.
 - Keşif taramasında 96 koşunun tamamında talep karşılandı. 384 rapor, 3.744 teslimat, 48 kurtarılan görev ve sıfır temas adımı kaydedildi. En uzun rapor bekleme süresi 1,47 saniyeydi. Radyo kaybı ve kapasite sınırı ayrıca birim testlerinde sınanır.

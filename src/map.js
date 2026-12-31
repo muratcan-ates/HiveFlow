@@ -164,7 +164,9 @@ function flightMap(canvas, controls) {
     for (const z of s.zones) {
       if (z.detected) {
         if (z.demand && controls.routes.checked) {
-          const strength = policy !== 'roundRobin' && strongest && !s.net.blackout ? z.signal / strongest : 0;
+          // The observer's composite signal is not sent to separate hives.
+          const strength = policy !== 'roundRobin' && strongest && !s.net.blackout && !s.mesh?.split
+            ? z.signal / strongest : 0;
           if (!s.hubs) drawRoutes(s,z,strength);
           else {
             // Show a dispatch line only for a hive actually serving this zone.
@@ -220,11 +222,14 @@ function flightMap(canvas, controls) {
     ctx.restore();
   }
 
-  function drawHub(h, radius) {
+  function drawHub(h, radius, split) {
     const { x, y, online } = h;
     const color = online ? gold : '#ff9187';
-    disk(x,y,radius,color + '0c',color + '66',1.5);
     ctx.save();
+    const local = online && split;
+    if (local) ctx.setLineDash([10,6]);
+    disk(x,y,radius,color + '0c',local ? color : color + '66',local ? 2.3 : 1.5);
+    ctx.setLineDash([]);
     ctx.translate(x,y);
     ctx.scale(.78,.78);
     ctx.fillStyle = color;
@@ -237,7 +242,7 @@ function flightMap(canvas, controls) {
     ctx.fillRect(-7,-2,14,4);
     ctx.fillRect(-2,-7,4,14);
     ctx.restore();
-    const text = 'K' + h.id + ' · ' + (online ? h.docks.length + '/' + h.ports : 'Kapalı');
+    const text = 'K' + h.id + ' · ' + (local ? 'Yerel' : online ? h.docks.length + '/' + h.ports : 'Kapalı');
     // Keep labels off the landing pads and out of the HUD at phone scale.
     const gap = (radius + (mobile ? 34 : 25)) * (h.id === 3 ? -1 : 1);
     const pos = {x,y:y + gap};
@@ -248,7 +253,7 @@ function flightMap(canvas, controls) {
   function drawHive(s) {
     if (s.hubs) {
       const radius = Math.ceil(11 * Math.sqrt(s.drones.length / 3)) + 18;
-      for (const h of s.hubs) drawHub(h,radius);
+      for (const h of s.hubs) drawHub(h,radius,s.mesh.split);
       return;
     }
     const { x, y } = s.hive;

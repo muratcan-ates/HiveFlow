@@ -4,6 +4,8 @@
   'use strict';
   const radio = typeof module !== 'undefined' && module.exports
     ? require('./radio.js') : globalThis.HiveRadio;
+  const { domain } = typeof module !== 'undefined' && module.exports
+    ? require('./mesh.js') : globalThis.HiveMesh;
   const HOP = 0.2;           // seconds per edge in one direction
   const RANGE = 270;         // model distance units
   const RESERVE = 8;         // percentage points never offered to a task
@@ -30,9 +32,12 @@
   // resurrect a packet that traversed a broken edge or a muted peer.
   function intact(s, path) {
     let previous = s.net.stations[-path[0]];
-    if (previous.hubId && !s.hubs[previous.hubId-1].online) return false;
+    const isolated = s.mesh?.split;
+    const hubId = isolated ? domain(previous) : previous.hubId;
+    if (hubId && !s.hubs[hubId-1].online) return false;
     for (let i = 1; i < path.length; i++) {
       const d = s.drones[path[i] - 1];
+      if (isolated && domain(d) !== hubId) return false;
       if (d.muted || d.state === 'failed' || d.state === 'parked' || distance(previous,d) > RANGE) return false;
       previous = d;
     }
@@ -61,8 +66,12 @@
   function refreshLinks(s) {
     const net = s.net;
     // Keep station IDs stable even when the original hive is down.
-    const roots = s.hubs ? net.stations.filter(p => !p.hubId || s.hubs[p.hubId-1].online) : net.stations;
-    const snapshot = radio.connect(s.drones, roots, RANGE, net.blackout);
+    const isolated = s.mesh?.split;
+    const roots = s.hubs ? net.stations.filter(p => {
+      const id = isolated ? domain(p) : p.hubId;
+      return !id || s.hubs[id-1].online;
+    }) : net.stations;
+    const snapshot = radio.connect(s.drones, roots, RANGE, net.blackout, isolated ? domain : null);
     Object.assign(net, snapshot);
     for (const d of s.drones) {
       const route = snapshot.routes.get(d.id);
@@ -177,7 +186,9 @@
       if (s.charging || s.discovery) {
         maxHops = 0;
         for (const [id,path] of paths) {
-          if (!eligible(s,s.drones[id-1]) || net.reservations.has(id)) paths.delete(id);
+          const d = s.drones[id-1];
+          if (!eligible(s,d) || net.reservations.has(id) ||
+              (s.mesh?.split && !s.mesh.owns(d.hubId,task.id))) paths.delete(id);
           else maxHops = Math.max(maxHops, path.length - 1);
         }
         if (!paths.size) return;

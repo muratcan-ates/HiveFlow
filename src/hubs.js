@@ -150,6 +150,14 @@
   }
 
   function plan(s,robots) {
+    if (s.mesh?.split) {
+      // Keep the original pad for every isolated sortie. The independent
+      // traffic guard handles emergency diversions if a facility goes down.
+      if (robots.every(d => s.hubs[d.hubId-1].online && reachable(d,d.home,s.net.reserve))) {
+        return robots.map(d=>({robotId:d.id,hubId:d.hubId,home:{...d.home}}));
+      }
+      return allocate({...s,hiveMode:'nearest'},robots);
+    }
     const first = allocate(s,robots);
     if (s.hiveMode !== 'smart' || !first || !robots.length) return first;
     const near = allocate({...s,hiveMode:'nearest'},robots);

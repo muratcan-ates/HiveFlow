@@ -16,7 +16,7 @@
     }
   }
 
-  function connect(drones, stations, range, blackout = false) {
+  function connect(drones, stations, range, blackout = false, domain = null) {
     if (!Number.isFinite(range) || range < 0) throw new RangeError('Invalid radio range');
     if (typeof blackout !== 'boolean') throw new TypeError('blackout must be a boolean');
     validate(drones, true);
@@ -34,6 +34,7 @@
       for (const d of remaining) {
         let parent = null, best = Infinity;
         for (const p of frontier) {
+          if (domain && domain(p) !== domain(d)) continue;
           const dx = d.x-p.x, dy = d.y-p.y;
           // A smaller component bound cannot exclude a nearer relay or
           // an exact tie. Keep the original metric at the range boundary.

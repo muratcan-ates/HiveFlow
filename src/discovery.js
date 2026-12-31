@@ -71,6 +71,9 @@
     for (let i = z.demand; i < packet.total; i++) {
       totalWait += s.time-record.firstSeen[i];
       s.tasks.push({ id:s.tasks.length+1, target:z.id, zoneIndex:record.index,
+        // The observer's array index depends on report order. A journal
+        // ticket only needs this station's sector and observation count.
+        ...(s.mesh ? {ticket:i*s.zones.length+record.index+1} : {}),
         slot:s.operation ? null : record.slots[i], status:'waiting', wave:null, owner:null, originalOwner:null,
         bids:0, pickup:null, transfers:0, observedAt:record.firstSeen[i], reportedAt:s.time });
     }
@@ -81,6 +84,7 @@
     z.bearing = (Math.atan2(z.x-s.hive.x,s.hive.y-z.y)*180/Math.PI+360)%360;
     z.waiting += delta;
     z.signal = strength(z);
+    if (s.mesh?.split) s.mesh.report(z,delta);
     event(s,'reported',{ robotId:z.scoutId, target:z.id, amount:delta, total:z.demand,
       priority:z.priority, signal:z.signal, bearing:z.bearing, distance:z.distance,
       wait:totalWait/delta, oldestWait, latestWait, hops:packet.path.length-1 });
@@ -200,11 +204,19 @@
       // Balance usage and keep proposals deterministic for equal loads.
       available.sort((a,b) => a.sorties-b.sorties || b.battery-a.battery || a.id-b.id);
     }
-    const selected = recruit(s,Math.min(info.waveSize,available.length));
-    if (!selected.length) return false;
-    // Nearby pads in the same cohort have fewer crossings. Existing peer
-    // auctions and the final swept-distance guard still apply within a wave.
-    const crew = available.slice(0,selected.length);
+    let crew, selected;
+    if (s.mesh?.split) {
+      const batch = s.mesh.select(available,(view,tasks,count) => {
+        for (const z of view.zones) z.signal = strength(z);
+        return recruit({...view,tasks,hubs:s.hubs},count);
+      });
+      if (!batch) return false;
+      ({crew,selected} = batch);
+    } else {
+      selected = recruit(s,Math.min(info.waveSize,available.length));
+      if (!selected.length) return false;
+      crew = available.slice(0,selected.length);
+    }
     if (s.operation) {
       // Destinations are reusable pads. A new group may visit them only
       // after the previous one has cleared the flight plane.
@@ -221,6 +233,7 @@
       const d = s.drones[robotId-1], task = s.tasks[taskId-1];
       if (s.hubs) operation.assignHub(s,d,task);
       Object.assign(task, { wave, owner:d.id, originalOwner:d.id, bids, status });
+      if (s.mesh?.split) s.mesh.write(d.hubId,task);
       Object.assign(d, { state:status, slot:task.slot, taskId, target:task.target,
         leg:s.operation ? null : 'deliver', progress:0, vx:0, vy:0 });
       goals[d.id-1] = task.slot;
@@ -257,6 +270,7 @@
       const entry = { x:ENTRY, y:zone.y };
       const candidates = s.drones.filter(d => {
         if (!standby(d) || d.hops == null || s.net.reservations.has(d.id)) return false;
+        if (s.mesh?.split && d.hubId !== record.index+1) return false;
         // Budget the search strip and the trip home before leaving the pad.
         const cost = s.operation ? network.travelCost(d,entry) + network.travelCost(entry,zone) +
           network.travelCost(zone,d.home) : network.travelCost(d,zone);
@@ -271,6 +285,7 @@
         if (d.temporaryScout) info.temporaryScans++;
       }
       startScout(d,zone,70);
+      if (s.mesh?.split) network.refresh(s);
       event(s,'replacement',{ from, robotId:d.id, target:zone.id, temporary:!!d.temporaryScout });
       return true;
     }
@@ -301,6 +316,7 @@
     d.role = 'carrier';
     // A done carrier with a target enters the normal return/charge pipeline.
     d.state = 'done';
+    if (s.mesh?.split) network.refresh(s);
     s.discovery.resumed++;
     event(s,'resumed',{ robotId:d.id, target:zone.id, from:relief.from,
       reason:reported ? 'reported' : 'timeout' });
@@ -342,6 +358,7 @@
 
     function add(target,amount,reason) {
       const record = records[s.zones.findIndex(z => z.id === target)];
+      if (s.mesh) s.mesh.awaiting = false;
       record.total += amount;
       if (reason === 'automatic') record.priority = 4;
       if (hub && reason !== 'automatic') hub.target += amount;
@@ -376,7 +393,12 @@
       }
     }
 
-    function sync() {
+    function sync(topologyChanged=false) {
+      if (s.mesh) s.mesh.awaiting = false;
+      if (topologyChanged) {
+        idleSince = null;
+        for (const record of records) record.packet = null;
+      }
       checkPaths();
       refreshTotals(s);
     }
@@ -420,6 +442,7 @@
       const servicing = hub && (hub.docks.length || hub.queue.length);
       if (!planned && total === s.stats.delivered) {
         if (servicing) return;
+        if (s.mesh?.split) return s.mesh.wait();
         s.finished = true;
         return;
       }
@@ -448,6 +471,7 @@
       }
       idleSince ??= s.time;
       if (s.time < idleSince+GRACE) return;
+      if (s.mesh?.split) return s.mesh.wait();
       if (s.tasks.length < total) return stop('unreported');
       if (!s.drones.some(network.available)) {
         return stop(s.hubs?.some(h => h.parked.length) ? 'hubOffline' : 'capacity');

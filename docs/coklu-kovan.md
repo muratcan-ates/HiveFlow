@@ -71,8 +71,8 @@ node scripts/build.js
 
 [Karşılaştırma betiği](../scripts/hive-sweep.js) yukarıdaki 10 koşuyu, iki standart planı ve ilk arıza deneyini çalıştırır. 13 koşuda 10.300 ayrı teslim, sıfır temas adımı ve en az 15,33 birim geçiş mesafesi ölçüldü. Modelin temas eşiği 12 birimdir. Betik şarj sıralarını olaylardan tekrar kurar, sahipleri ve sayaçları kontrol eder. [Planlayıcı testleri](../tests/hubs.test.js) ile [kesinti testleri](../tests/multi-hive.test.js) ek sınır durumlarını kapsar.
 
-Tarayıcıda **Verileri indir** ile tek kovanda 88, üç kovanda 116 sütunlu CSV alınır. Son 28 sütun dönüş kuralını, etkin kapasiteyi, yeniden atamaları, zorunlu rota değişimlerini ve her kovanın sekiz ölçümünü içerir.
+Tarayıcıda **Verileri indir** ile tek kovanda 88, üç kovan bağlı kaldığında 116 sütunlu CSV alınır. Son 28 sütun dönüş kuralını, etkin kapasiteyi, yeniden atamaları, zorunlu rota değişimlerini ve her kovanın sekiz ölçümünü içerir.
 
 ## Modelin sınırları
 
-Üç tesis ortak bir görev kaydı kullanır. Kovanların birbirinden kopuk kopyaları veya veri uzlaşması modellenmez. K1’in konumu, kapalı olduğunda da bölge sinyallerinin ortak uzaklık referansıdır. Radyo kesilse bile simülatör teslimatları anında kaydeder. Aynı düzlemi uçuş grupları sırayla kullanır. Üç kovanda en uzun rotaya göre zamanlanan uçuşlar, önceki tek kovan modunun sabit 22 saniyelik uçuşlarıyla doğrudan kıyaslanamaz. Bunlar belirli başlangıç koşullarının 2B simülasyon sonuçlarıdır. Gerçek uçuş donanımıyla doğrulama yapılmadı.
+Bu deneyde üç tesis ortak bir görev kaydı kullanır. Bağlantı koptuğunda ayrı kayıtların nasıl çalıştığını [1.0 kesinti deneyinde](kovan-kesintisi.md) inceleyebilirsin. K1’in konumu, kapalı olduğunda da bölge sinyallerinin ortak uzaklık referansıdır. Radyo kesilse bile simülatör teslimatları anında kaydeder. Aynı düzlemi uçuş grupları sırayla kullanır. Üç kovanda en uzun rotaya göre zamanlanan uçuşlar, önceki tek kovan modunun sabit 22 saniyelik uçuşlarıyla doğrudan kıyaslanamaz. Bunlar belirli başlangıç koşullarının 2B simülasyon sonuçlarıdır. Gerçek uçuş donanımıyla doğrulama yapılmadı.

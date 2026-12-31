@@ -9,6 +9,8 @@
   <link rel="stylesheet" href="src/style.css">
   <script defer src="src/auction.js"></script>
   <script defer src="src/radio.js"></script>
+  <script defer src="src/journal.js"></script>
+  <script defer src="src/mesh.js"></script>
   <script defer src="src/network.js"></script>
   <script defer src="src/hubs.js"></script>
   <script defer src="src/relay.js"></script>
@@ -44,11 +46,12 @@
     <symbol id="i-charge" viewBox="0 0 24 24"><path d="M14 2 4 14H11L10 22 20 10H13Z"/></symbol>
     <symbol id="i-scout" viewBox="0 0 24 24"><path d="M21 12A9 9 0 1 1 12 3M17 12A5 5 0 1 1 12 7M12 12L20 4"/><circle cx="12" cy="12" r="1"/></symbol>
     <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2V12M6.5 5A9 9 0 1 0 17.5 5"/></symbol>
+    <symbol id="i-mesh" viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="M8 18H16M6.5 15.5L10.5 7.5M17.5 15.5L13.5 7.5"/></symbol>
   </svg>
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v0.9.0</span>
+      <span class="version">v1.0.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -66,6 +69,7 @@
           <label for="drill"><svg aria-hidden="true"><use href="#i-transfer"/></svg>Arıza deneyi</label>
           <div class="select"><select id="drill" aria-describedby="drillHint" autocomplete="off">
             <option value="none">Standart plan</option>
+            <option value="partition">Kovanlar arası kesinti</option>
             <option value="hub">Kovan arızası</option>
             <option value="handover">Kapsül devri</option>
             <option value="scout">Son taşıyıcı</option>
@@ -101,6 +105,14 @@
           <div id="tooltip" hidden><strong id="tipName"></strong><div id="tipDetails"></div><div id="tipStops"></div></div>
         </div>
         <section id="hubBar" aria-label="Kovan yönetimi" hidden>
+          <div id="meshBar">
+            <strong><svg aria-hidden="true"><use href="#i-mesh"/></svg><span id="meshState" role="status">Kovanlar bağlı</span></strong>
+            <div id="meshCounts" hidden>
+              <span title="Kovanlar arası bağlantı kesikken tamamlanan teslimatlar">Yerel teslim <b id="localDelivered">0</b></span>
+              <span title="Kovan kayıtları arasında fark olan görevler">Kayıt farkı <b id="meshPending">0</b></span>
+            </div>
+            <button id="partition" aria-describedby="meshState">Bağlantıyı kes</button>
+          </div>
           <div class="hubStats">
             <strong id="hubTitle"></strong>
             <span title="Kapanan kovandaki yükleme görevlerinden yeniden atananlar">Yeniden atama <b id="reassigned">0</b></span>
@@ -293,6 +305,15 @@
         <p id="chargeSummary" hidden></p>
         <div id="operationReport" hidden>
           <section id="hubReport" hidden>
+            <div id="meshReport" hidden>
+              <h3 id="meshHeading">Kovan kayıtları</h3>
+              <p id="meshSummary"></p>
+              <table aria-labelledby="meshHeading">
+                <thead><tr><th scope="col">Kovan</th><th scope="col">Bilinen görev</th><th scope="col">Bilinen teslim</th><th scope="col">Kayıt farkı</th><th scope="col">Yerel atama</th><th scope="col">Yerel teslim</th></tr></thead>
+                <tbody id="meshRows"></tbody>
+              </table>
+              <p id="meshNote"></p>
+            </div>
             <h3>Kovan dağılımı</h3>
             <p id="hubSummary"></p>
             <table>
@@ -348,6 +369,7 @@
         <div class="select"><select id="eventGroup">
           <option value="mission">Keşif ve görev</option>
           <option value="rescue">Devir ve roller</option>
+          <option id="meshFilter" value="mesh" hidden>Kovan bağlantısı</option>
           <option id="switchFilter" value="switches" hidden>Kovan arızaları</option>
           <option value="hub">Kovan işlemleri</option>
           <option value="all">Tüm olaylar</option>
@@ -391,12 +413,14 @@
       <h3>01 &nbsp; Sürekli operasyon</h3>
       <p>Başlangıç planında <b>36 robot için 100 kapsül</b> var. Üç keşif robotu bölgeleri tararken 33 taşıyıcı üç kovanda hazırlanır. Taşıyıcılar teslimattan sonra açık bir kovana döner, şarj olur ve yeni kapsül alabilir. Son teslimden sonra taşıyıcıların dönüş ve dolum süreci de izlenir.</p>
       <h3>Üç kovanla çalışma</h3>
-      <p><b>Kovan düzeni</b> menüsünden dönüş yöntemini seç. <b>En yakın</b> modunda ilk tercih, pilde %8 pay bırakan en yakın açık kovandır. <b>Akıllı dönüş</b> şarj sırasını da hesaba katar. İki planı tüm grubun dönüş ve dolum süresine göre karşılaştırır. Kesişmeleri azaltmak için robotlar iniş yerlerini takas edebilir. Şarj noktaları üç kovana paylaştırılır. Tek şarj noktasından üç kovana geçersen toplam sayı 12 olur. Kovanlar ayrı konumlardadır ve kendi şarj sıraları vardır. Simülasyon görevleri ortak bir kayıttan merkezi olarak yönetir.</p>
+      <p><b>Kovan düzeni</b> menüsünden dönüş yöntemini seç. <b>En yakın</b> modunda ilk tercih, pilde %8 pay bırakan en yakın açık kovandır. <b>Akıllı dönüş</b> şarj sırasını da hesaba katar. İki planı tüm grubun dönüş ve dolum süresine göre karşılaştırır. Kesişmeleri azaltmak için robotlar iniş yerlerini takas edebilir. Şarj noktaları üç kovana paylaştırılır. Tek şarj noktasından üç kovana geçersen toplam sayı 12 olur. Kovanlar ayrı konumlardadır ve kendi şarj sıraları vardır.</p>
       <p>Haritanın altında bir kovan için <b>Kapat</b> düğmesine bas. Yerdeki robotlar kovan açılana kadar orada bekler. Yarım kalan yüklemelere sonraki atamada öncelik verilir. Yarım kalan şarj, kovan açılınca kaldığı yerden sürer. Dönüşteki robotlar uygun açık bir kovana yönelir. <b>Aç</b> ile kovanı yeniden kullanıma alabilirsin. En az bir kovan açık kalır. <b>Görevler</b> ekranında kovan başına teslim ve şarj sayılarını görebilirsin.</p>
       <h3>Arıza deneyi</h3>
       <p>Haritanın üzerindeki menüden bir deney seç. <b>Sonuca git</b> ile hızlandır ve <b>Görevler</b> ekranında olayları izle. <b>Standart plan</b> önceki ayarlarına döner.</p>
+      <p><b>Kovanlar arası kesinti</b> deneyinde 12. saniyede üç kovanın birbiriyle iletişimi kesilir. Kovanlar kendi robotlarıyla haberleşebilir. Her görevi yalnız bir kovan yönetir. 150. saniyede kayıtlar eşitlenir. <b>Görevler → Kovan bağlantısı</b> filtresinden yerel atamaları ve kovanlara ulaşan raporları izle.</p>
+      <p><b>Bağlantıyı kes</b> düğmesiyle aynı durumu istediğin anda başlatabilirsin. Haritada sarı kesikli halkalar yerel çalışan kovanları gösterir. <b>Kayıt farkı</b>, henüz diğer kovanlara iletilmemiş farklı görev sayısıdır. <b>Yerel teslim</b>, tüm kesintiler boyunca tamamlanan teslimatları sayar. Harita ve genel sayaçlar bütün sürüyü gösterir. Yerel çalışma durursa <b>Yeniden bağla</b> ile kayıtları birleştir, ardından <b>Devam</b> düğmesine bas.</p>
       <p><b>Kovan arızası</b> deneyinde 36 robot, 100 kapsül ve 12 şarj noktası vardır. Yükleme sırasında 15. saniyede K2 kapanır, 105. saniyede açılır. <b>Kovan arızaları</b> filtresinden yeniden atamaları incele. Bir dönüş rotasının değişmesini görmek için taşıyıcılar dönüşteyken hedef kovanı elle kapat.</p>
-      <p>Diğer iki deney tek kovanda 12 robot, 100 kapsül, dolu piller ve 12 şarj noktasıyla başlar. Bu deneylerde <b>Devir ve roller</b> filtresi açılır.</p>
+      <p><b>Kapsül devri</b> ve <b>Son taşıyıcı</b> deneyleri tek kovanda 12 robot, 100 kapsül, dolu piller ve 12 şarj noktasıyla başlar. Bu deneylerde <b>Devir ve roller</b> filtresi açılır.</p>
       <p><b>Kapsül devri</b> deneyinde yedi taşıyıcının radyosu kapalıdır. 20. saniyede bir taşıyıcı arızalanır. Kovan teklifi değerlendirirken uygun bir robotu kurtarma için ayırır. Haritadaki turkuaz kesikli halka bu robotu gösterir. Devir süresi arızadan yeni taşıyıcının atanmasına kadar geçen zamandır.</p>
       <p><b>Son taşıyıcı</b> deneyinde sekiz taşıyıcı devre dışıdır. A bölgesinin keşif robotu 13. saniyede arızalanır. 18. saniyede iki ek kapsül gerekir. Son taşıyıcı geçici keşiften sonra taşımaya döner. Yaklaşık dört dalgada bir tarama tekrarlandığı için <b>Geçici keşif</b> sayacı aynı robotun birden çok uçuşunu sayabilir.</p>
       <p><b>Dengeli dans</b> seçeneğinde her görev atamasında bölgeler sinyalleri oranında pay biriktirir. En çok payı olan bölgeye bir kapsül ayrılır ve payından bir düşülür. Art arda beş kez atlanan bölgelerden en uzun süredir bekleyen öne geçer. Bu kural görev sırasını düzenler. Uçuş süresi ve arızalar teslim anını değiştirebilir.</p>

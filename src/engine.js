@@ -14,6 +14,8 @@
     ? require('./operation.js') : globalThis.HiveOperation;
   const hubs = typeof module !== 'undefined' && module.exports
     ? require('./hubs.js') : globalThis.HiveHubs;
+  const mesh = typeof module !== 'undefined' && module.exports
+    ? require('./mesh.js') : globalThis.HiveMesh;
   const active = d => d.state === 'flight' || d.state === 'drop' || d.state === 'returning' || d.state === 'scouting';
   const DT = 1 / 30;
   const RADIUS = 6;
@@ -436,12 +438,12 @@
   // runs. Defaults are fixed so an unrelated control cannot change a drill.
   function create(options = {}) {
     const { drill = 'none' } = options;
-    if (!['none','handover','scout','hub'].includes(drill)) throw new RangeError('Unknown drill');
+    if (!['none','handover','scout','hub','partition'].includes(drill)) throw new RangeError('Unknown drill');
     const { count = 36, scenario = 'balanced', adaptive, mode:requestedMode,
       densityOverride = null, autoFail = true, autoOutage = true,
       policy = 'dance', autoSurge = true, target = 100, ports = 12, hiveMode = 'single',
-      power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : drill === 'hub' ? {
-        scenario:'continuous', hiveMode:'smart', policy:'fairDance', autoFail:false,
+      power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : ['hub','partition'].includes(drill) ? {
+        scenario:'continuous', hiveMode:'smart', policy:'fairDance', autoFail:drill === 'partition',
       } : {
         scenario:'continuous', count:12, power:'full', autoFail:drill === 'handover',
         autoOutage:false, autoSurge:false,
@@ -501,11 +503,16 @@
       corridor: scenario === 'corridor' ? { ...GATE } : null, finished: false,
       step(seconds = DT) {
         if (!Number.isFinite(seconds) || seconds < 0) throw new RangeError('Invalid time step');
+        if (s.mesh?.awaiting) return;
         remainder += seconds;
         while (!s.finished && remainder >= DT - 1e-10) {
           remainder -= DT;
           s.time = ++ticks * DT;
           tick(s, frames, controls, survey, moves, remainder < DT - 1e-10);
+          if (drill === 'partition' && (s.time === 12 || s.time === 150)) s.setPartition(s.time === 12);
+          // A manual split may exhaust all local work. Stop here instead
+          // of consuming the remaining batch or timing out during the pause.
+          if (s.mesh?.awaiting) { remainder = 0; break; }
           if (drill === 'scout' && s.time === 13) s.fail(1);
           if (drill === 'hub' && (s.time === 15 || s.time === 105)) s.setHub(2,s.time === 105);
         }
@@ -525,6 +532,14 @@
           const pad = h.pads[Math.floor(i/3)];
           Object.assign(d,{hubId:h.id,x:pad.x,y:pad.y,slot:null});
         }
+        mesh.attach(s);
+        s.setPartition = value => {
+          if (!s.mesh.toggle(value)) return false;
+          network.refresh(s);
+          survey.sync(true);
+          sense(s.drones);
+          return true;
+        };
         s.setHub = (id,online) => {
           if (!operation.setHub(s,id,online)) return false;
           network.refresh(s);

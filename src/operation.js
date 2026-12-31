@@ -159,6 +159,7 @@
     const reload = !recovery && d.sorties > 0;
     if (s.hubs) {
       assignHub(s,d,task);
+      if (s.mesh?.split) s.mesh.write(d.hubId,task);
       site(s,d).departures++;
     }
     if (reload) s.operation.reloads++;
@@ -238,6 +239,9 @@
       d.vx = d.vy = 0;
       if (!reroute) log(s,'returning',d);
     }
+    // The ordinary radio snapshot was taken before dispatch. An emergency
+    // landing at a different hive changes the robot's isolated network now.
+    if (s.mesh?.split) network.refresh(s);
   }
 
   function returnMove(s,d,m) {

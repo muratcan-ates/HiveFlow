@@ -55,6 +55,7 @@
   function release(s, task, previous) {
     task.owner = null;
     task.status = 'open';
+    if (s.mesh?.split) s.mesh.write(previous.hubId,task);
     if (s.net) return network.enqueue(s, task, previous);
     const agents = s.drones.filter(d => d.state !== 'failed').map(d => estimate(s, d));
     award(s, task, previous, agents);
@@ -68,6 +69,7 @@
     task.owner = winner.id;
     task.status = 'queued';
     task.transfers++;
+    if (s.mesh?.split) s.mesh.write(winner.hubId,task);
     winner.queue.push(task.id);
     s.stats.handovers++;
     // Snapshot only the best three bids for the inspector. Later flights
@@ -91,6 +93,7 @@
     if (d.state === 'loading') {
       const task = taskOf(s,d.taskId);
       Object.assign(task,{owner:null, originalOwner:null, status:'waiting', wave:null, slot:null});
+      if (s.mesh?.split) s.mesh.write(d.hubId,task);
       d.taskId = null;
     }
     // Before pickup the pod is still at its original position. Afterwards the
@@ -157,6 +160,7 @@
       d.leg = 'deliver';
     } else {
       task.status = d.state = 'drop';
+      if (s.mesh?.split) s.mesh.write(d.hubId,task);
     }
   }
 
@@ -164,6 +168,7 @@
     const task = taskOf(s, d.taskId);
     if (task.status !== 'drop' || task.owner !== d.id) throw new Error('Invalid delivery claim');
     task.status = 'delivered';
+    if (s.mesh?.split) s.mesh.write(d.hubId,task);
     if (task.transfers) {
       s.stats.recovered++;
       log(s, 'recovered', d, task);
