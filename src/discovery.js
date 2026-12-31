@@ -161,9 +161,22 @@
   function recruit(s, count) {
     const info = s.discovery;
     const selected = [];
-    const waiting = s.zones.map(z => s.tasks.filter(t => t.target === z.id && t.status === 'waiting'));
+    // These slots have already been charged to the region's allocation.
+    // Restore an interrupted load before granting new slots, in ledger order.
+    if (s.hubs) {
+      for (const t of s.tasks) {
+        if (t.status !== 'waiting' || !t.displacedFrom) continue;
+        const z = s.zones[t.zoneIndex];
+        selected.push(t);
+        z.waiting--;
+        z.signal = strength(z);
+        if (selected.length === count) return selected;
+      }
+    }
+    const waiting = s.zones.map(z => s.tasks.filter(t =>
+      t.target === z.id && t.status === 'waiting' && !t.displacedFrom));
     // The original dance rule covers every sector once when capacity permits.
-    const covered = s.zones.map(z => z.delivered+z.assigned > 0);
+    const covered = s.zones.map(z => z.delivered+z.assigned > 0 || selected.some(t => t.target === z.id));
     while (selected.length < count) {
       const index = nextZone(s,waiting,covered);
       if (index === -1) break;
@@ -206,6 +219,7 @@
     const status = s.operation ? 'loading' : 'flight';
     for (const {robotId,taskId,bids} of offers) {
       const d = s.drones[robotId-1], task = s.tasks[taskId-1];
+      if (s.hubs) operation.assignHub(s,d,task);
       Object.assign(task, { wave, owner:d.id, originalOwner:d.id, bids, status });
       Object.assign(d, { state:status, slot:task.slot, taskId, target:task.target,
         leg:s.operation ? null : 'deliver', progress:0, vx:0, vy:0 });
@@ -435,7 +449,9 @@
       idleSince ??= s.time;
       if (s.time < idleSince+GRACE) return;
       if (s.tasks.length < total) return stop('unreported');
-      if (!s.drones.some(network.available)) return stop('capacity');
+      if (!s.drones.some(network.available)) {
+        return stop(s.hubs?.some(h => h.parked.length) ? 'hubOffline' : 'capacity');
+      }
       if (s.net.pending) {
         let offline = false;
         for (const id of s.net.requests.keys()) {

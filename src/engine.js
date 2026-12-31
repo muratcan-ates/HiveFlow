@@ -12,6 +12,8 @@
     ? require('./discovery.js') : globalThis.HiveDiscovery;
   const operation = typeof module !== 'undefined' && module.exports
     ? require('./operation.js') : globalThis.HiveOperation;
+  const hubs = typeof module !== 'undefined' && module.exports
+    ? require('./hubs.js') : globalThis.HiveHubs;
   const active = d => d.state === 'flight' || d.state === 'drop' || d.state === 'returning' || d.state === 'scouting';
   const DT = 1 / 30;
   const RADIUS = 6;
@@ -434,14 +436,19 @@
   // runs. Defaults are fixed so an unrelated control cannot change a drill.
   function create(options = {}) {
     const { drill = 'none' } = options;
-    if (!['none','handover','scout'].includes(drill)) throw new RangeError('Unknown drill');
+    if (!['none','handover','scout','hub'].includes(drill)) throw new RangeError('Unknown drill');
     const { count = 36, scenario = 'balanced', adaptive, mode:requestedMode,
       densityOverride = null, autoFail = true, autoOutage = true,
-      policy = 'dance', autoSurge = true, target = 100, ports = 12,
-      power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : {
+      policy = 'dance', autoSurge = true, target = 100, ports = 12, hiveMode = 'single',
+      power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : drill === 'hub' ? {
+        scenario:'continuous', hiveMode:'smart', policy:'fairDance', autoFail:false,
+      } : {
         scenario:'continuous', count:12, power:'full', autoFail:drill === 'handover',
         autoOutage:false, autoSurge:false,
       };
+    if (hiveMode !== 'single' && (scenario !== 'continuous' || !['nearest','smart'].includes(hiveMode))) {
+      throw new RangeError('Multiple hives require continuous service and a valid return policy');
+    }
     let mode = requestedMode;
     if (!Number.isInteger(count) || count < 1 || count > 100) {
       throw new RangeError('count must be an integer from 1 to 100');
@@ -488,7 +495,7 @@
     const moves = drones.map(() => ({ x:0, y:0, dx:0, dy:0, brake:0, risk:0, avoiding:false, heldBy:null }));
     let ticks = 0, remainder = 0, survey;
     const s = {
-      time: 0, drones, zones, stats, scenario, drill, mode, adaptive: mode !== 'off', densityOverride,
+      time: 0, drones, zones, stats, scenario, drill, hiveMode, mode, adaptive: mode !== 'off', densityOverride,
       hive: { ...HIVE },
       disruption: scenario === 'braking' ? { id: front.id, start: 9, end: 11.5 } : null,
       corridor: scenario === 'corridor' ? { ...GATE } : null, finished: false,
@@ -500,6 +507,7 @@
           s.time = ++ticks * DT;
           tick(s, frames, controls, survey, moves, remainder < DT - 1e-10);
           if (drill === 'scout' && s.time === 13) s.fail(1);
+          if (drill === 'hub' && (s.time === 15 || s.time === 105)) s.setHub(2,s.time === 105);
         }
       },
     };
@@ -507,6 +515,24 @@
       relay.attach(s, plan.tasks, autoFail);
       if (scenario === 'continuous') operation.attach(s,target,ports);
       if (exploring) survey = discovery.attach(s, policy, autoSurge, lattice);
+      if (hiveMode !== 'single') {
+        s.hubs = hubs.create(ports,lattice);
+        for (const h of s.hubs) h.parked = [];
+        // Keep the three original scouts. Distribute carriers before charging
+        // or building the first radio snapshot, without moving them later.
+        for (const [i,d] of drones.slice(3).entries()) {
+          const h = s.hubs[i%3];
+          const pad = h.pads[Math.floor(i/3)];
+          Object.assign(d,{hubId:h.id,x:pad.x,y:pad.y,slot:null});
+        }
+        s.setHub = (id,online) => {
+          if (!operation.setHub(s,id,online)) return false;
+          network.refresh(s);
+          survey.sync();
+          sense(s.drones);
+          return true;
+        };
+      }
       if (connected) network.attach(s, power, autoOutage);
       if (s.operation) operation.prepare(s);
       if (scenario === 'recharge') charging.attach(s);

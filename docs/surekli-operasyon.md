@@ -6,7 +6,7 @@
 
 ## Bir robotu iki uçuş boyunca izle
 
-**Sürekli operasyon** senaryosunda 36 robot, 100 kapsül, 12 şarj noktası, karışık pil, dans sinyali ve yoğunluğa göre yaklaşma seç. Otomatik arıza, kesinti ve ek gıda ihtiyacını açık bırak. Haritadan veya robot listesinden **HF-004**’ü seç. **Görevler** ekranında robotun durumunu ve kapsül kayıtlarını karşılaştır.
+**Sürekli operasyon** senaryosunda **Tek kovan** seç. 36 robot, 100 kapsül, 12 şarj noktası, karışık pil, dans sinyali ve yoğunluğa göre yaklaşma seç. Otomatik arıza, kesinti ve ek gıda ihtiyacını açık bırak. Haritadan veya robot listesinden **HF-004**’ü seç. **Görevler** ekranında robotun durumunu ve kapsül kayıtlarını karşılaştır.
 
 | Zaman | HF-004’ün yaptığı işlem | Pil |
 | ---: | --- | ---: |
@@ -72,6 +72,6 @@ node --test
 node scripts/build.js
 ```
 
-[Deney betiği](../scripts/operation-sweep.js) şarj sırasını olay kayıtlarından yeniden kurar. Her görev için tek teslimat, son sahip, kalan pil, bitiş konumu ve sayacın kayıtlarla uyumu kontrol edilir. [Birim testleri](../tests/operation.test.js) ardışık iki adım arasında en yakın geçişi ve pil tüketimini ayrıca hesaplar. **Verileri indir** tüm olayları 88 sütunlu CSV dosyasına yazar. Hızlandırma görüntülenen kareleri azaltabilir. Fizik adımı her zaman saniyenin 1/30’udur.
+[Deney betiği](../scripts/operation-sweep.js) şarj sırasını olay kayıtlarından yeniden kurar. Her görev için tek teslimat, son sahip, kalan pil, bitiş konumu ve sayacın kayıtlarla uyumu kontrol edilir. [Birim testleri](../tests/operation.test.js) ardışık iki adım arasında en yakın geçişi ve pil tüketimini ayrıca hesaplar. Tek kovanda **Verileri indir** tüm olayları 88 sütunlu CSV dosyasına yazar. Hızlandırma görüntülenen kareleri azaltabilir. Fizik adımı her zaman saniyenin 1/30’udur.
 
 Bu modelde uçuş grupları aynı hava sahasını sırayla kullanır. Kurtarma uçuşları ayrı yapılır. Dolum noktaları aynı hızda çalışır, yükleme için sınırsız paralel kapasite ve yeterli stok varsayılır. Yerdeki robotlar uçuş düzleminin dışındadır. Pil modeli rüzgâr, yük kütlesi, bekleme tüketimi veya sıcaklığı içermez. Deneyler temsili haritadaki sabit koşullara aittir. Gerçek donanım kapasitesi ve saha güvenliği için ölçüm yapılmamıştır.

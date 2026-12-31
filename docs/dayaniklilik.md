@@ -33,7 +33,7 @@ HF-005–012 başlangıçta devre dışı. Üç rapor da geldikten sonra 13. san
 
 ## 3. Bölge başına bekleme
 
-**Standart plan → 100 robot → 1.000 kapsül → 12 şarj noktası** seç. Karışık pil, yoğunluğa göre yaklaşma, kesinti, arıza ve gıda artışı açık kalsın. Yalnızca **Görev dağıtımı** seçimini değiştir. Her yöntemde A ile B’nin 300’er, C’nin 400 kapsüle ihtiyacı var. A sağlık malzemesi, B su, C gıda bekliyor.
+**Standart plan → Tek kovan → 100 robot → 1.000 kapsül → 12 şarj noktası** seç. Karışık pil, yoğunluğa göre yaklaşma, kesinti, arıza ve gıda artışı açık kalsın. Yalnızca **Görev dağıtımı** seçimini değiştir. Her yöntemde A ile B’nin 300’er, C’nin 400 kapsüle ihtiyacı var. A sağlık malzemesi, B su, C gıda bekliyor.
 
 | Dağıtım | 300. sn A / B / C | B’de en uzun ara | C’nin 200. teslimi | Son teslim |
 |---|---:|---:|---:|---:|
@@ -45,13 +45,13 @@ HF-005–012 başlangıçta devre dışı. Üç rapor da geldikten sonra 13. san
 
 **Görevler → Yardımın bölgelere ulaşma süresi** tablosu fiziksel teslimleri kullanır. İlk beş dakikadaki sayı, simülasyonun 300. saniyesi dahil o ana kadar ulaşan kapsüllerdir. En uzun ara, aynı bölgedeki iki ardışık teslimin zaman farklarının en büyüğüdür. İlk teslimden önceki süre ayrı gösterilir. İkinci teslim yoksa ara henüz hesaplanamaz.
 
-Varsayılan dans kuralı bu talep dizisinde önceliği artan C’ye en hızlı ulaşıyor. Dengeli dans, B’deki en uzun arayı 330,83 saniye kısaltırken C’nin yarı hedefini 150,06 saniye geciktiriyor. İki sonuç birlikte değerlendirilmelidir.
+Dans sinyali bu talep dizisinde önceliği artan C’ye en hızlı ulaşıyor. Dengeli dans, B’deki en uzun arayı 330,83 saniye kısaltırken C’nin yarı hedefini 150,06 saniye geciktiriyor. İki sonuç birlikte değerlendirilmelidir.
 
 ## 4. Gözlem ve kayıt
 
 Aynı ihtiyaç başka bir keşifçi tarafından tekrar görülürse yeni görev açılmaz. **Tekrar gözlem** sayısı artar. Birleştirilmiş raporda her kapsülün ilk görülme zamanı saklanır. Örneğin 33 kapsül 20,60 saniye, iki kapsül 0,30 saniye beklediyse rapordaki ortalama 19,44 saniyedir. Bir arıza planlandığı anda uçuşta taşıyıcı yoksa **Otomatik arıza atlandı** kaydı oluşur.
 
-CSV’nin ilk 73 sürekli operasyon sütunu aynı sırada kalır. Sonuna arıza deneyi, bekleyen devir, ayrılan taşıyıcı, devir süreleri, rol değişimleri, bölge başına atlama sayıları ve gözlem ölçümleri eklenir. Toplam 88 sütun vardır. Keşif senaryosunun sonuna gözlemle ilgili beş sütun eklenmiştir.
+CSV’nin ilk 73 sürekli operasyon sütunu aynı sırada kalır. Sonuna arıza deneyi, bekleyen devir, ayrılan taşıyıcı, devir süreleri, rol değişimleri, bölge başına atlama sayıları ve gözlem ölçümleri eklenir. Tek kovanlı koşunun CSV dosyasında 88 sütun vardır. [Üç kovanlı deneyler](coklu-kovan.md) sona 28 sütun daha ekler. Keşif senaryosunun sonuna gözlemle ilgili beş sütun eklenmiştir.
 
 ## Tekrar çalıştırma
 

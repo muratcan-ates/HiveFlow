@@ -30,9 +30,10 @@
   // resurrect a packet that traversed a broken edge or a muted peer.
   function intact(s, path) {
     let previous = s.net.stations[-path[0]];
+    if (previous.hubId && !s.hubs[previous.hubId-1].online) return false;
     for (let i = 1; i < path.length; i++) {
       const d = s.drones[path[i] - 1];
-      if (d.muted || d.state === 'failed' || distance(previous,d) > RANGE) return false;
+      if (d.muted || d.state === 'failed' || d.state === 'parked' || distance(previous,d) > RANGE) return false;
       previous = d;
     }
     return true;
@@ -59,7 +60,9 @@
 
   function refreshLinks(s) {
     const net = s.net;
-    const snapshot = radio.connect(s.drones, net.stations, RANGE, net.blackout);
+    // Keep station IDs stable even when the original hive is down.
+    const roots = s.hubs ? net.stations.filter(p => !p.hubId || s.hubs[p.hubId-1].online) : net.stations;
+    const snapshot = radio.connect(s.drones, roots, RANGE, net.blackout);
     Object.assign(net, snapshot);
     for (const d of s.drones) {
       const route = snapshot.routes.get(d.id);
@@ -96,6 +99,12 @@
     if (!['mixed','full','limited'].includes(power)) throw new RangeError('Unknown battery profile');
     if (typeof autoOutage !== 'boolean') throw new TypeError('autoOutage must be a boolean');
     const stations = [s.hive,...s.zones].map(({x,y},i) => ({ id:i ? -i : 0, x, y }));
+    if (s.hubs) {
+      stations[0].hubId = 1;
+      for (const h of s.hubs.slice(1)) {
+        stations.push({ id:-stations.length, hubId:h.id, x:h.x, y:h.y });
+      }
+    }
     s.net = {
       power, autoOutage, stations, range:RANGE, blackout:false, reserve:RESERVE,
       requests:new Map(), reservations:new Map(), excluded:0, invalidated:0, idleSince:null,

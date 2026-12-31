@@ -1,10 +1,11 @@
-// A carrier keeps its own pad at the hive. A port is a charging resource,
-// independent of the number of pads. Only aircraft in the air share a plane.
+// Charging ports and parking pads are separate resources. Flight groups
+// share one plane. Each operating hive owns its own service queue.
 (function () {
   'use strict';
   const node = typeof module !== 'undefined' && module.exports;
   const network = node ? require('./network.js') : globalThis.HiveNetwork;
   const relay = node ? require('./relay.js') : globalThis.HiveRelay;
+  const hubs = node ? require('./hubs.js') : globalThis.HiveHubs;
   const LOAD_TIME = 2;
   const RETURN_TIME = 22;
   const MIN_START = 85;
@@ -12,30 +13,45 @@
 
   function log(s,type,d,fields={}) {
     s.events.push({ type, time:s.time, robotId:d?.id ?? null, taskId:d?.taskId ?? null,
-      target:d?.target ?? null, battery:d?.battery, from:null, bids:0, ...fields });
+      target:d?.target ?? null, battery:d?.battery, from:null, bids:0,
+      ...(s.hubs ? {hubId:d?.hubId ?? null} : {}), ...fields });
+  }
+
+  function site(s,d) {
+    return s.hubs ? s.hubs[d.hubId-1] : s.operation;
   }
 
   function enqueue(s,d) {
     d.state = 'waiting';
     d.queuedAt = s.time;
-    s.operation.queue.push(d.id);
+    site(s,d).queue.push(d.id);
     log(s,'waiting',d);
   }
 
-  function fill(s) {
-    const hub = s.operation;
-    while (hub.queue.length && hub.docks.length < hub.ports) {
-      const id = hub.queue.shift();
+  function admit(s,h) {
+    const op = s.operation;
+    while (h.queue.length && h.docks.length < h.ports) {
+      const id = h.queue.shift();
       const d = s.drones[id-1];
       const wait = s.time-d.queuedAt;
-      hub.docks.push(id);
-      hub.started++;
-      hub.waitTotal += wait;
-      hub.maxWait = Math.max(hub.maxWait,wait);
+      h.docks.push(id);
+      op.started++;
+      op.waitTotal += wait;
+      op.maxWait = Math.max(op.maxWait,wait);
       d.state = 'charging';
       log(s,'charging',d,{wait});
     }
-    hub.peakQueue = Math.max(hub.peakQueue,hub.queue.length);
+  }
+
+  function fill(s) {
+    const op = s.operation;
+    if (s.hubs) {
+      // Aggregates are read-only views for the controls and completion test.
+      for (const h of s.hubs) if (h.online) admit(s,h);
+      op.docks = s.hubs.flatMap(h => h.docks);
+      op.queue = s.hubs.flatMap(h => h.queue);
+    } else admit(s,op);
+    op.peakQueue = Math.max(op.peakQueue,op.queue.length);
   }
 
   function attach(s,target,ports) {
@@ -45,7 +61,7 @@
     if (!Number.isInteger(ports) || ports < 1 || ports > 24) {
       throw new RangeError('ports must be an integer from 1 to 24');
     }
-    s.operation = { target, ports, rate:6, queue:[], docks:[], returns:0,
+    s.operation = { target, ports, activePorts:ports, reassigned:0, diversions:0, rate:6, queue:[], docks:[], returns:0,
       cycles:0, started:0, reloads:0, peakQueue:0, waitTotal:0, maxWait:0,
       sorties:0, lastDelivery:null, loadingUntil:null, returnAt:null };
   }
@@ -64,12 +80,73 @@
   }
 
   function remove(s,id) {
-    const hub = s.operation;
-    for (const ids of [hub.queue,hub.docks]) {
+    const h = site(s,s.drones[id-1]);
+    if (!h) return; // Original scouts do not occupy a pad.
+    for (const ids of [h.queue,h.docks,h.parked || []]) {
       const i = ids.indexOf(id);
       if (i !== -1) ids.splice(i,1);
     }
     fill(s);
+  }
+
+  function assignHub(s,d,task) {
+    task.hubId = d.hubId;
+    if (task.displacedFrom && task.displacedFrom !== d.hubId) {
+      s.operation.reassigned++;
+      log(s,'reassigned',d,{taskId:task.id,target:task.target,previousHubId:task.displacedFrom});
+    }
+    delete task.displacedFrom;
+  }
+
+  // Closing a facility does not fail its robots. Grounded work is released
+  // exactly once; airborne work keeps its owner and its physical destination.
+  function setHub(s,id,online) {
+    if (s.finished || !Number.isInteger(id) || typeof online !== 'boolean') return false;
+    const h = s.hubs[id-1];
+    if (!h || h.online === online || (!online && !s.hubs.some(k => k !== h && k.online))) return false;
+    h.online = online;
+    s.operation.activePorts += online ? h.ports : -h.ports;
+    if (online) {
+      log(s,'hubUp',null,{hubId:id,amount:h.parked.length});
+      for (const robotId of h.parked) {
+        const d = s.drones[robotId-1];
+        // Paused sessions retain their port. Waiting robots keep their
+        // original timestamp so an outage cannot erase time in line.
+        d.state = d.resumeState;
+        delete d.resumeState;
+        if (d.state === 'charging') {
+          h.docks.push(d.id);
+          log(s,'chargeResumed',d);
+        } else if (d.state === 'waiting') h.queue.push(d.id);
+      }
+      h.parked.length = 0;
+      fill(s);
+      return true;
+    }
+    const ground = s.drones.filter(d => d.hubId === id && d.role === 'carrier' &&
+      (d.state === 'loading' || (d.state === 'done' && !d.target)));
+    log(s,'hubDown',null,{hubId:id,amount:ground.filter(d => d.state === 'loading').length});
+    // Retain progress, and place interrupted sessions before the waiting line
+    // at restoration. The other sites never borrow the failed site's ports.
+    h.parked.push(...h.docks,...h.queue,...ground.map(d => d.id));
+    h.docks.length = h.queue.length = 0;
+    for (const robotId of h.parked) {
+      const d = s.drones[robotId-1];
+      d.resumeState = d.state === 'charging' || d.state === 'waiting' ? d.state : 'done';
+      const job = d.taskId ?? d.queue[0];
+      if (job != null) {
+        const task = s.tasks[job-1];
+        task.displacedFrom = id;
+        task.hubId = null;
+        relay.withdraw(s,d,'parked');
+        d.slot = d.target = null;
+      }
+      d.state = 'parked';
+    }
+    fill(s);
+    const returning = s.drones.filter(d => d.state === 'returning');
+    if (returning.some(d => d.hubId === id)) startReturn(s,returning,true);
+    return true;
   }
 
   function load(s,count) {
@@ -80,6 +157,10 @@
   function depart(s,d,task) {
     const recovery = task.transfers > 0;
     const reload = !recovery && d.sorties > 0;
+    if (s.hubs) {
+      assignHub(s,d,task);
+      site(s,d).departures++;
+    }
     if (reload) s.operation.reloads++;
     s.operation.sorties++;
     d.sorties++;
@@ -105,11 +186,14 @@
     // All members could have failed before taking off.
     if (!amount) return;
     frames[0] = { time:s.time, points:origins };
-    frames[1] = { time:s.time+22, points:goals };
+    const travel = s.hubs ? hubs.duration(Math.max(...origins.map((p,i) =>
+      Math.hypot(goals[i].x-p.x,goals[i].y-p.y)))) : 22;
+    frames[1] = { time:s.time+travel, points:goals };
     log(s,'wave',null,{wave:++s.discovery.wave,amount,allocations});
   }
 
   function delivered(s,d,task) {
+    if (s.hubs) site(s,d).delivered++;
     const service = s.zones[task.zoneIndex].service;
     service.first ??= s.time;
     if (s.time <= 300) service.by300++;
@@ -121,11 +205,43 @@
     log(s,'delivered',d,{taskId:task.id,wave:task.wave});
   }
 
-  // A group returns together after its last drop. The paired pads from the
-  // outward auction are retained. Move from actual positions, including any
-  // small deviations during approach, with a common smooth time profile.
+  // Plan the cohort atomically. A diversion starts from the true position,
+  // including for members whose pad changes when crossing paths are untangled.
+  function startReturn(s,group,reroute=false) {
+    const op = s.operation;
+    if (s.hubs) {
+      const routes = hubs.plan(s,group);
+      if (!routes) {
+        s.finished = s.stranded = true;
+        s.endReason = 'noHub';
+        log(s,'stranded',null,{reason:s.endReason});
+        return;
+      }
+      for (const {robotId,hubId,home} of routes) {
+        const d = s.drones[robotId-1];
+        const previousHubId = d.hubId;
+        d.hubId = hubId;
+        d.home = home;
+        if (hubId !== previousHubId) {
+          const diverted = !s.hubs[previousHubId-1].online || reroute;
+          if (diverted) op.diversions++;
+          log(s,diverted ? 'diverted' : 'returnPlan',d,{previousHubId});
+        }
+      }
+    }
+    op.returnAt = s.time;
+    op.returnDuration = s.hubs ? hubs.duration(Math.max(...group.map(d =>
+      Math.hypot(d.x-d.home.x,d.y-d.home.y)))) : RETURN_TIME;
+    for (const d of group) {
+      d.returnFrom = point(d);
+      d.state = 'returning';
+      d.vx = d.vy = 0;
+      if (!reroute) log(s,'returning',d);
+    }
+  }
+
   function returnMove(s,d,m) {
-    const t = Math.min(1, (s.time-s.operation.returnAt)/RETURN_TIME);
+    const t = Math.min(1, (s.time-s.operation.returnAt)/s.operation.returnDuration);
     const k = 1-t*t*(3-2*t);
     m.x = d.home.x+(d.returnFrom.x-d.home.x)*k-d.x;
     m.y = d.home.y+(d.returnFrom.y-d.home.y)*k-d.y;
@@ -136,52 +252,58 @@
     }
   }
 
-  function advance(s,dt,frames) {
-    const hub = s.operation;
-    // Complete existing sessions before admitting new arrivals. A newly
-    // filled port may supply energy only from the next simulation tick.
-    for (let i = 0; i < hub.docks.length;) {
-      const d = s.drones[hub.docks[i]-1];
-      d.battery += hub.rate*dt;
+  function charge(s,h,dt) {
+    let changed = false;
+    for (let i = 0; i < h.docks.length;) {
+      const d = s.drones[h.docks[i]-1];
+      d.battery += s.operation.rate*dt;
       if (d.battery < 100-1e-9) { i++; continue; }
       d.battery = 100;
       d.charges++;
-      hub.cycles++;
-      hub.docks.splice(i,1);
+      h.cycles++;
+      if (s.hubs) s.operation.cycles++;
+      h.docks.splice(i,1);
       d.state = 'done';
       log(s,'charged',d);
+      changed = true;
     }
-    if (hub.returnAt !== null && s.time+1e-9 >= hub.returnAt+RETURN_TIME) {
+    return changed;
+  }
+
+  function advance(s,dt,frames) {
+    const op = s.operation;
+    let changed = false;
+    // Complete the current sessions at every site before admitting arrivals.
+    if (s.hubs) {
+      for (const h of s.hubs) if (h.online && charge(s,h,dt)) changed = true;
+    } else changed = charge(s,op,dt);
+    if (op.returnAt !== null && s.time+1e-9 >= op.returnAt+op.returnDuration) {
       let flying = false;
       for (const d of s.drones) {
         if (d.state !== 'returning') continue;
         if (network.travelCost(d,d.home) > 1e-10) { flying = true; continue; }
-        d.vx = d.vy = d.progress = 0;
+        d.vx = d.vy = 0;
         d.target = d.slot = d.returnFrom = null;
-        hub.returns++;
+        op.returns++;
         log(s,'home',d);
         enqueue(s,d);
+        changed = true;
       }
-      if (!flying) hub.returnAt = null;
+      if (!flying) op.returnAt = null;
     }
-    fill(s);
-    if (hub.loadingUntil !== null && s.time+1e-9 >= hub.loadingUntil) takeOff(s,frames);
+    if (changed) fill(s);
+    if (op.loadingUntil !== null && s.time+1e-9 >= op.loadingUntil) takeOff(s,frames);
   }
 
   function busy(s) {
-    const hub = s.operation;
-    if (hub.loadingUntil !== null || s.drones.some(d => d.state === 'flight' ||
+    const op = s.operation;
+    if (op.loadingUntil !== null || s.drones.some(d => d.state === 'flight' ||
         d.state === 'drop' || d.state === 'scouting' || d.state === 'returning')) return true;
-    hub.returnAt = null;
-    for (const d of s.drones) {
-      if (d.role !== 'carrier' || d.state !== 'done' || !d.target) continue;
-      hub.returnAt = s.time;
-      d.returnFrom = point(d);
-      d.state = 'returning';
-      d.vx = d.vy = 0;
-      log(s,'returning',d);
-    }
-    return hub.returnAt !== null;
+    op.returnAt = null;
+    const group = s.drones.filter(d => d.role === 'carrier' && d.state === 'done' && d.target);
+    if (!group.length) return false;
+    startReturn(s,group);
+    return true;
   }
 
   function recover(s,diameter) {
@@ -192,7 +314,7 @@
     return s.drones.some(d => d.state === 'flight');
   }
 
-  const api = { attach, prepare, remove, load, delivered, returnMove, advance, busy, recover };
+  const api = { attach, prepare, remove, setHub, assignHub, load, delivered, returnMove, advance, busy, recover };
   if (node) module.exports = api;
   else globalThis.HiveOperation = api;
 })();

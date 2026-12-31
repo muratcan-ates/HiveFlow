@@ -72,9 +72,9 @@ function flightMap(canvas, controls) {
     ctx.stroke();
   }
 
-  function drawRoutes(s, zone, strength = 0) {
+  function drawRoutes(s, zone, strength = 0, hub = s.hive) {
     const c = colors[zone.id], gate = s.corridor;
-    const origin = gate ? { x: gate.x, y: 300 } : s.hive;
+    const origin = gate ? { x: gate.x, y: 300 } : hub;
     const route = [origin, zone];
     line(route, c + '16', 7);
     ctx.setLineDash([7, 8]);
@@ -165,7 +165,14 @@ function flightMap(canvas, controls) {
       if (z.detected) {
         if (z.demand && controls.routes.checked) {
           const strength = policy !== 'roundRobin' && strongest && !s.net.blackout ? z.signal / strongest : 0;
-          drawRoutes(s,z,strength);
+          if (!s.hubs) drawRoutes(s,z,strength);
+          else {
+            // Show a dispatch line only for a hive actually serving this zone.
+            for (const h of s.hubs) {
+              if (h.online && s.drones.some(d => d.hubId === h.id && d.target === z.id &&
+                (d.state === 'loading' || d.state === 'flight'))) drawRoutes(s,z,strength,h);
+            }
+          }
         }
         continue;
       }
@@ -213,7 +220,37 @@ function flightMap(canvas, controls) {
     ctx.restore();
   }
 
+  function drawHub(h, radius) {
+    const { x, y, online } = h;
+    const color = online ? gold : '#ff9187';
+    disk(x,y,radius,color + '0c',color + '66',1.5);
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.scale(.78,.78);
+    ctx.fillStyle = color;
+    ctx.fill(hex);
+    ctx.strokeStyle = dark;
+    ctx.lineWidth = 3;
+    ctx.stroke(hex);
+    ctx.fillStyle = dark;
+    if (!online) ctx.rotate(Math.PI/4);
+    ctx.fillRect(-7,-2,14,4);
+    ctx.fillRect(-2,-7,4,14);
+    ctx.restore();
+    const text = 'K' + h.id + ' · ' + (online ? h.docks.length + '/' + h.ports : 'Kapalı');
+    // Keep labels off the landing pads and out of the HUD at phone scale.
+    const gap = (radius + (mobile ? 34 : 25)) * (h.id === 3 ? -1 : 1);
+    const pos = {x,y:y + gap};
+    line([{x,y:y + Math.sign(gap)*radius},pos],color+'99',1.8);
+    chip(text,pos.x,pos.y,color);
+  }
+
   function drawHive(s) {
+    if (s.hubs) {
+      const radius = Math.ceil(11 * Math.sqrt(s.drones.length / 3)) + 18;
+      for (const h of s.hubs) drawHub(h,radius);
+      return;
+    }
     const { x, y } = s.hive;
     const r = Math.min(128, Math.ceil(Math.sqrt(s.drones.length) * 19.6) + 6);
     disk(x,y,r,gold + '08',gold + '44');
@@ -355,15 +392,19 @@ function flightMap(canvas, controls) {
   function drawNetwork(s, selectedId, dockVisible) {
     const net = s.net;
     const node = id => id > 0 ? s.drones[id-1] : net.stations[-id];
-    const visible = id => !s.discovery || id >= 0 || s.zones[-id-1]?.detected;
+    const visible = id => {
+      const hubId = id <= 0 && node(id).hubId;
+      if (hubId) return s.hubs[hubId-1].online;
+      return !s.discovery || id >= 0 || s.zones[-id-1]?.detected;
+    };
     const route = net.routes.get(focused || selectedId);
     ctx.save();
     const quiet = s.drones.length > 50 || route;
     for (const link of net.links) {
-      if (!visible(link.from)) continue;
+      if (!visible(link.from) || !visible(link.to)) continue;
       line([node(link.from),node(link.to)], quiet ? '#69bcff35' : '#69bcff62', 1.25);
     }
-    if (route && visible(route[0])) {
+    if (route && route.every(visible)) {
       const points = route.map(node);
       line(points, dark, 5);
       line(points, '#81ddff', 2.6);
@@ -512,6 +553,11 @@ function flightMap(canvas, controls) {
         ctx.fillStyle = gold;
         ctx.fill(bolt);
         ctx.restore();
+        return;
+      }
+      if (state === 'parked') {
+        ctx.fillStyle = '#946164';
+        ctx.fillRect(x-4,y-4,8,8);
         return;
       }
       if (state === 'waiting') {

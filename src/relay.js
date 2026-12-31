@@ -64,6 +64,7 @@
     const offers = auction.bid(agents, task.pickup);
     if (!offers.length) return;
     const winner = s.drones[offers[0].robotId - 1];
+    if (s.hubs) task.hubId = winner.hubId;
     task.owner = winner.id;
     task.status = 'queued';
     task.transfers++;

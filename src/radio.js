@@ -24,7 +24,7 @@
     const links = [], routes = new Map();
     let maxHops = 0;
     let frontier = blackout ? [] : stations;
-    let remaining = drones.filter(d => d.state !== 'failed' && d.muted !== true)
+    let remaining = drones.filter(d => d.state !== 'failed' && d.state !== 'parked' && d.muted !== true)
       .sort((a, b) => a.id - b.id);
 
     // Multi-source BFS. Finish a whole layer before accepting new relays.

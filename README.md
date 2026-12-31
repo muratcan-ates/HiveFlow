@@ -6,6 +6,27 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında, tek düzlemde hareket eden robotları kullanıyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 0.9 · Üç kovanla yardım dağıtımı
+
+**Bir kovan yükleme sırasında kapanırsa ne olur?** K2’deki 11 taşıyıcı yerde bekler. İkinci grupta K1 dört, K3 iki görevi devralır. K2 açılmadan önce altı yükleme de yeni sahibine atanır. Bu deneyde 100 kapsülün sonuncusu 272,00 saniyede teslim edildi. Dönüş ve şarjla birlikte operasyon 291,87 saniye sürdü.
+
+1. `index.html` dosyasını aç. **Arıza deneyi → Kovan arızası** seç. **Başlat** ile izle veya **Sonuca git** düğmesine bas.
+2. **Görevler → Kovan arızaları** filtresinden hangi kapsülün hangi kovana geçtiğini incele.
+3. **Standart plan** ile ayarlarına dön. Dönüşteki bir robotun hedef kovanını haritanın altından kapat. **Rota değişimi** sayacı ve olay geçmişi zorunlu yönlendirmeleri gösterir.
+
+Tarayıcıda başlangıç planı **3 · Akıllı dönüş** ve **Dengeli dans** kullanır. **3 · En yakın** seçeneğiyle aynı koşulları karşılaştırabilirsin. Her iki yöntemde de toplam şarj kapasitesi üç kovana bölünür. Tek kovanlı deneyler **Kovan düzeni → Tek kovan** altında korunur.
+
+| 100 robot, 1.000 kapsül | Toplam şarj noktası | En yakın ile bitiş | Akıllı dönüş ile bitiş |
+|---|---:|---:|---:|
+| Üç kovan açık | 3 | 2.756,30 sn | 2.068,67 sn |
+| K2, 15–105 sn arası kapalı | 3 | 2.952,10 sn | 2.107,60 sn |
+| Üç kovan açık | 12 | 772,50 sn | 775,97 sn |
+| K2, 15–105 sn arası kapalı | 12 | 817,27 sn | 795,77 sn |
+
+K2 kesintisi ve üç şarj noktasıyla akıllı dönüş operasyon süresini %28,6 kısalttı. Üç kovan açık ve 12 şarj noktası varken en yakın seçeneği 3,47 saniye önce bitirdi. Tabloda son teslimden sonra açık kovanlardaki şarjların tamamlanması da hesaba katılır. Tüm süreler simülasyon saatine aittir.
+
+[Deneylerin tamamı, dönüş kararı ve modelin sınırları](docs/coklu-kovan.md)
+
 ## 0.8 · Görev devri ve geçici keşif
 
 `index.html` dosyasını aç. **Sürekli operasyon → Arıza deneyi** menüsünden bir koşu seç ve **Sonuca git** düğmesine bas. **Görevler → Devir ve roller** filtresinde robotların hangi kararı ne zaman aldığını görebilirsin.
@@ -15,7 +36,7 @@
 | Kapsül devri | Yedi taşıyıcının radyosu kapalıyken HF-004 arızalanıyor. | B·35’in devir beklemesi 5.651,47 saniyeden 51,17 saniyeye indi. Kapsül ikinci sırada teslim edildi. |
 | Son taşıyıcı | Tek taşıyıcı HF-004, kaybolan keşifçinin görevini geçici olarak üstleniyor. | İki ek ihtiyaç keşfedildi. HF-004 taşıyıcı rolüne dönerek 102 kapsülü de teslim etti. |
 
-**Dengeli dans** seçeneği, atama bekleyen bölgelerin sinyal gücüyle ne kadar süredir atlandığını birlikte değerlendirir. 100 robot ve 1.000 kapsüllük standart deneyde B bölgesinde iki su teslimi arasındaki en uzun süre 379,20 saniyeden 48,37 saniyeye düştü. Öncelikli C bölgesinin 200. kapsülü 150,06 saniye daha geç ulaştı. Varsayılan seçenek **Dans sinyali** olarak kaldı.
+**Dengeli dans** seçeneği, atama bekleyen bölgelerin sinyal gücüyle ne kadar süredir atlandığını birlikte değerlendirir. 100 robot ve 1.000 kapsüllük standart deneyde B bölgesinde iki su teslimi arasındaki en uzun süre 379,20 saniyeden 48,37 saniyeye düştü. Öncelikli C bölgesinin 200. kapsülü 150,06 saniye daha geç ulaştı. Bu karşılaştırma tek kovanla yapıldı.
 
 [Arıza koşulları, bölgelere göre karşılaştırma ve testler](docs/dayaniklilik.md)
 
@@ -23,7 +44,7 @@
 
 **100 robot 1.000 kapsülü nasıl teslim eder?** Üç robot bölgeleri tarar. Diğer 97 robot yeni kapsülleri yükler, teslim eder, kovandaki kendi yerlerine döner ve şarj sırasına girer. Dolumu biten taşıyıcı yeniden görev alabilir.
 
-1. `index.html` dosyasını tarayıcıda aç. Kurulum veya internet gerekmez. **Sürekli operasyon** senaryosunda **100** robot, **1.000** kapsül ve **12** şarj noktası seç. Diğer ayarları değiştirme.
+1. `index.html` dosyasını tarayıcıda aç. Kurulum veya internet gerekmez. **Sürekli operasyon** senaryosunda **Tek kovan**, **Dans sinyali**, **100** robot, **1.000** kapsül ve **12** şarj noktası seç. Diğer ayarları değiştirme.
 2. **Başlat** ile keşif, yükleme ve ilk teslimatları izle. **Sonuca git** ile uzun koşuyu hızlandırabilirsin. **Duraklat** ile istediğin anda durdurup bir taşıyıcının pilini ve görevini incele.
 3. **Görevler** ekranında son teslim zamanını, şarj bekleme sürelerini ve görev sahiplerini incele. **Kovan işlemleri** filtresi yükleme, dönüş ve şarj kayıtlarını gösterir.
 4. **Verileri indir** ile ölçümleri ve tüm olayları CSV olarak kaydet. Yeni bir deney için planı değiştir. Uçuş sırasında bir bölgeye **+2** ile talep eklemek koşuyu sıfırlamaz.
@@ -163,6 +184,7 @@ HTML, CSS ve JavaScript ile çalışır. Test ve derleme için Node.js 20 veya �
 
 ```sh
 node --test
+node scripts/hive-sweep.js
 node scripts/resilience.js
 node scripts/operation-sweep.js
 node scripts/discovery-sweep.js
@@ -178,6 +200,7 @@ node scripts/build.js
 ```
 
 - Testler görev paylaşımını, yoğunluk ölçümünü, fren sonrası toparlanmayı ve teslimatları kontrol eder. 48 referans koşusunda iki adım arasındaki en küçük mesafe bağımsız olarak da hesaplanır.
+- Çoklu kovan taraması aynı toplam kapasiteyle iki dönüş kuralını ve K2 kesintisini sınar. 13 koşuda 10.300 teslimat ve sıfır temas adımı kaydedildi. Her görev kimliği kendi koşusunda yalnızca bir kez teslim edildi.
 - Sürekli operasyon taraması dört filo boyutunu, dört şarj düzenini ve 1.000 kapsüllük iki koşuyu kapsar. Görev kimlikleri, teslimatlar, dönüşler, şarj sırası ve bekleme süreleri olay kayıtlarıyla karşılaştırılır.
 - Keşif taramasında 96 koşunun tamamında talep karşılandı. 384 rapor, 3.744 teslimat, 48 kurtarılan görev ve sıfır temas adımı kaydedildi. En uzun rapor bekleme süresi 1,47 saniyeydi. Radyo kaybı ve kapasite sınırı ayrıca birim testlerinde sınanır.
 - Kovana dönüş taramasında aynı 74 koşunun 72’si tam teslimle bitti. 3.827 kapsül teslim edildi ve 24 şarj tamamlandı. Tek robot arızasında ve bütün radyoların kapatıldığı arızalı koşuda birer görev açık kaldı. Ek `--range` taraması 1–100 robotun her birini düşük pille, kesintili ve kesintisiz olarak sınar.

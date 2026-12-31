@@ -667,3 +667,42 @@ button:disabled,select:disabled{cursor:default}
 @media(max-height:590px){
   .large #drillBar{display:none}
 }
+
+/* Three independent charging queues, one shared mission ledger. */
+#hiveChoice{margin-bottom:9px}
+#hiveMode{font-size:14px;height:35px;padding-inline:10px 27px;color:var(--white)}
+#hubBar{padding:8px 16px 11px;background:#0c1a30;border-top:1px solid var(--line)}
+.hubStats{display:flex;align-items:center;gap:18px;font-size:13px;color:#bed0e9;margin-bottom:7px}
+.hubStats strong{margin-right:auto;color:var(--white)}
+.hubStats b{margin-left:3px;color:var(--mint)}
+#hubControls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+#hubControls>div{display:grid;grid-template-columns:1fr auto;align-items:center;gap:2px 5px;padding:7px 10px;border:1px solid #2a4360;border-radius:10px;background:#102540;font-size:13px;color:#bed0e9}
+#hubControls strong{color:var(--yellow);font-size:14px}
+#hubControls strong span{color:var(--mint);font-size:12px;font-weight:500;margin-left:4px}
+#hubControls button{grid-area:1/2/3/3;min-height:35px;min-width:55px;padding:0 8px;background:#0b1930;border:1px solid #385671;color:#c9def6;font-size:13px}
+#hubControls button:enabled:hover{background:#244165}
+#hubControls button:disabled{cursor:default;opacity:.55}
+#hubControls .closed{background:#2a2331;border-color:#764957}
+#hubControls .closed strong,#hubControls .closed strong span{color:#ffac96}
+#hubControls .closed button{color:var(--mint)}
+#ledger #hubReport td,#ledger #hubReport th{text-align:right}
+#ledger #hubReport th:first-child{text-align:left}
+@media(max-width:1080px){
+  #hubBar{padding-inline:10px}
+  #hubControls{gap:6px}
+  #hubControls>div{padding:6px;font-size:12px}
+}
+@media(max-width:640px){
+  .hubStats{font-size:12px;gap:9px}
+  #hubControls>div{grid-template-columns:1fr;gap:3px;text-align:center;font-size:11px;padding:6px 2px}
+  #hubControls button{grid-area:auto;margin:2px 4px 0}
+}
+@media(max-width:380px){
+  .hubStats{font-size:11px;gap:5px}
+  #hubBar{padding-inline:6px}
+  #hubControls{gap:4px}
+  #hubControls>div{font-size:10px}
+}
+@media(max-height:650px){
+  .large #hubBar{display:none}
+}
