@@ -8,6 +8,7 @@
   const hubs = node ? require('./hubs.js') : globalThis.HiveHubs;
   const traffic = node ? require('./traffic.js') : globalThis.HiveTraffic;
   const dispatch = node ? require('./dispatch.js') : globalThis.HiveDispatch;
+  const {allowance,remaining} = node ? require('./radio-energy.js') : globalThis.HiveRadioEnergy;
   const LOAD_TIME = 2;
   const RETURN_TIME = 22;
   const MIN_START = 85;
@@ -26,14 +27,24 @@
   function enqueue(s,d) {
     d.state = 'waiting';
     d.queuedAt = s.time;
-    site(s,d).queue.push(d.id);
+    const queue=site(s,d).queue;
+    // Committed or specialist work gets the next idle port without
+    // interrupting active service or other committed work.
+    if (d.preflight || d.scoutTopup || d.rescueTopup) {
+      const next=queue.findIndex(id=>{
+        const waiting=s.drones[id-1];
+        return !waiting.preflight && !waiting.scoutTopup && !waiting.rescueTopup;
+      });
+      if (next>=0) queue.splice(next,0,d.id);
+      else queue.push(d.id);
+    } else queue.push(d.id);
     log(s,'waiting',d);
   }
 
   function admit(s,h) {
     const op = s.operation;
     while (h.queue.length && h.docks.length < h.ports) {
-      const id = h.queue.shift();
+      const id = s.energy ? s.energy.admit(h) : h.queue.shift();
       const d = s.drones[id-1];
       const wait = s.time-d.queuedAt;
       h.docks.push(id);
@@ -41,7 +52,7 @@
       op.waitTotal += wait;
       op.maxWait = Math.max(op.maxWait,wait);
       d.state = 'charging';
-      log(s,'charging',d,{wait});
+      log(s,'charging',d,{wait,...(s.energy ? {port:d.chargePort,goal:d.chargeGoal} : {})});
     }
   }
 
@@ -77,12 +88,25 @@
     for (const d of s.drones) {
       d.home = point(d);
       d.charges = d.sorties = 0;
-      if (d.role === 'carrier' && d.battery < MIN_START) enqueue(s,d);
+      if (d.role!=='carrier') continue;
+      if (s.energy) {
+        d.chargePort=null;
+        d.chargeGoal=s.energy.goal(d.home);
+      }
+      if (d.battery < (d.chargeGoal ?? MIN_START)) enqueue(s,d);
     }
     fill(s);
   }
 
   function remove(s,id) {
+    if (s.energy) {
+      s.energy.cancel(id);
+      s.drones[id-1].chargePort=null;
+      delete s.drones[id-1].preflight;
+      delete s.drones[id-1].scoutTopup;
+      delete s.drones[id-1].rescueTopup;
+      delete s.drones[id-1].diversionHome;
+    }
     const h = site(s,s.drones[id-1]);
     if (!h) return; // Original scouts do not occupy a pad.
     for (const ids of [h.queue,h.docks,h.parked || []]) {
@@ -101,6 +125,57 @@
     delete task.displacedFrom;
   }
 
+  // A 500-pad site can be smaller than the fleet. Include every live home
+  // at the remaining sites and every craft still away from a closed site.
+  function canDivert(s,closing) {
+    const open = h=>h.online && h!==closing;
+    const capacity = s.hubs.reduce((n,h)=>n+(open(h) ? h.pads.length : 0),0);
+    let needed = 0;
+    for (const d of s.drones) {
+      if (!d.hubId || d.state==='failed' || d.state==='parked') continue;
+      if (open(s.hubs[d.hubId-1]) || d.state==='returning' || d.state==='drop' ||
+          (d.state==='flight' && !d.pendingDeparture) || (d.state==='done' && d.target) ||
+          d.role==='scout') needed++;
+    }
+    return needed<=capacity;
+  }
+
+  // Returning aircraft already have an actual route. For outgoing aircraft
+  // a closure must also leave distinct reachable pads after their deliveries.
+  // Forecast the unfinished flight, the drop and conservative headwind
+  // return budgets before altering any facility or task ledger.
+  function futureReturn(s,preview) {
+    const group=[];
+    for (const d of s.drones) {
+      if (!d.hubId || d.state==='failed' || d.state==='parked') continue;
+      let cost=0, end=d;
+      if (d.role==='carrier' && ((d.state==='flight' && !d.pendingDeparture) ||
+          d.state==='drop' || (d.state==='done' && d.target))) {
+        if (d.state==='flight') {
+          const pickup=d.leg==='pickup' ? s.tasks[d.taskId-1].pickup : null;
+          const goal=pickup || d.slot;
+          const plan=d.itinerary;
+          cost=plan?.phase===d.state && plan.leg===d.leg ?
+            remaining(plan,Math.round(s.time*30)) : allowance(s.airspace,d,goal);
+          if (pickup) cost+=allowance(s.airspace,pickup,d.slot);
+          cost+=1;
+          end=d.slot;
+        } else if (d.state==='drop') {
+          cost=1-d.progress;
+          end=d.slot;
+        }
+      } else if (d.role==='scout' && ['scouting','watch'].includes(d.state)) {
+        // A relief scout may have to resume its carrier role later.
+        const zone=s.zones.find(z=>z.id===d.target);
+        end=d.state==='watch' ? d : {x:zone.x-30,y:zone.y,z:0};
+        if (d.state==='scouting') cost=allowance(s.airspace,d,end,d.scanSpeed);
+      } else continue;
+      group.push({...d,x:end.x,y:end.y,z:0,battery:d.battery-cost-1});
+    }
+    if (!group.some(d=>!preview.hubs[d.hubId-1].online)) return [];
+    return hubs.plan({...preview,energySafety:true},group);
+  }
+
   // Closing a facility does not fail its robots. Grounded work is released
   // exactly once; airborne work keeps its owner and its physical destination.
   function setHub(s,id,online) {
@@ -109,10 +184,23 @@
     if (!h || h.online === online || (!online && !s.hubs.some(k => k !== h && k.online))) return false;
     // Try the diversion on a snapshot before changing queues, task ownership
     // or radio journals. Keep the reservations of all other flights intact.
-    let routes;
+    let routes, future;
+    if (!online && s.drones.length>500 && !canDivert(s,h)) {
+      s.airspace.lastError = 'capacity';
+      log(s,'hubRejected',null,{hubId:id,reason:'capacity'});
+      return false;
+    }
     const affected = s.drones.filter(d => d.state === 'returning' && d.hubId === id);
+    const preview = !online && {...s,hubs:s.hubs.map(k=>k===h ? {...k,online:false} : k)};
+    if (s.energy && !online) {
+      future=futureReturn(s,preview);
+      if (!future) {
+        s.airspace.lastError='energy';
+        log(s,'hubRejected',null,{hubId:id,reason:'energy'});
+        return false;
+      }
+    }
     if (s.airspace && !online && affected.length) {
-      const preview = {...s, hubs:s.hubs.map(k => k === h ? {...k, online:false} : k)};
       routes = hubs.plan(preview,affected);
       const reason = routes ? traffic.checkReturn(preview,routes) : 'energy';
       if (reason) {
@@ -123,6 +211,7 @@
     }
     if (s.airspace) s.airspace.lastError = null;
     h.online = online;
+    if (future) for (const {robotId,home} of future) s.drones[robotId-1].diversionHome=home;
     s.operation.activePorts += online ? h.ports : -h.ports;
     if (online) {
       log(s,'hubUp',null,{hubId:id,amount:h.parked.length});
@@ -151,12 +240,14 @@
     for (const robotId of h.parked) {
       const d = s.drones[robotId-1];
       d.resumeState = d.state === 'charging' || d.state === 'waiting' ? d.state : 'done';
+      s.energy?.cancel(d.id);
       const job = d.taskId ?? d.queue[0];
       if (job != null) {
         const task = s.tasks[job-1];
         task.displacedFrom = id;
         task.hubId = null;
         relay.withdraw(s,d,'parked');
+        delete d.preflight;
         d.slot = d.target = null;
       }
       d.state = 'parked';
@@ -169,12 +260,64 @@
     return true;
   }
 
+  // Relief scouts and recovery routes can be longer than ordinary sorties.
+  // Never let an ordinary mission budget stand in for that extra route.
+  function prepareScout(s,d) {
+    if (!s.energy || d.battery>=100-1e-9) return true;
+    if (!s.drones.some(r=>r.scoutTopup && r.state!=='parked')) {
+      d.scoutTopup=true;
+      topUp(s,d);
+    }
+    return false;
+  }
+
+  function topUp(s,d) {
+    d.chargeGoal=100;
+    s.energy.topups++;
+    enqueue(s,d);
+    fill(s);
+  }
+
+  // The radio auction retains task ownership. This preparation merely
+  // puts a physically eligible carrier in the next charging slot.
+  function prepareRescue(s) {
+    if (s.drones.some(d=>d.rescueTopup && d.state!=='parked')) return true;
+    for (const id of s.net.requests.keys()) {
+      const task=s.tasks[id-1];
+      let best=null;
+      for (const d of s.drones) {
+        if (d.role!=='carrier' || d.state!=='done' || d.target || d.queue.length || d.hops==null ||
+            (s.mesh.split && !s.mesh.owns(d.hubId,id))) continue;
+        if (network.canLaunch(d,task,s)) return true;
+        if (d.battery<100 && (!best || d.battery>best.battery) &&
+            network.canLaunch({...d,battery:100},task,s)) best=d;
+      }
+      if (best) {
+        best.rescueTopup=true;
+        topUp(s,best);
+        return true;
+      }
+    }
+    return false;
+  }
+
   function load(s,count) {
     s.operation.loadingUntil = s.time + LOAD_TIME;
     log(s,'loading',null,{wave:s.discovery.wave+1,amount:count});
+    if (!s.energy) return;
+    for (const d of s.drones) {
+      if (d.state!=='loading') continue;
+      d.chargeGoal=s.energy.required(d,d.slot);
+      if (d.battery+1e-9>=d.chargeGoal) continue;
+      s.energy.topups++;
+      d.preflight=true;
+      enqueue(s,d);
+    }
+    fill(s);
   }
 
   function depart(s,d,task) {
+    if (s.energy) d.departureCharge=d.battery;
     if (s.airspace) {
       // The task has a reservation but is still grounded until its first tick.
       d.pendingDeparture = true;
@@ -195,7 +338,10 @@
     if (s.operation.dispatch && d.sorties===0) s.operation.dispatch.unique++;
     s.operation.sorties++;
     d.sorties++;
-    log(s,'sortie',d,{wave:task.wave,recovery,reload});
+    const partial=d.departureCharge<100-1e-9;
+    if (s.energy && partial) s.energy.early++;
+    log(s,'sortie',d,{wave:task.wave,recovery,reload,
+      ...(s.energy ? {partial,goal:d.chargeGoal,departureCharge:d.departureCharge} : {})});
   }
 
   function takeOff(s,frames) {
@@ -255,6 +401,7 @@
         d.hubId = hubId;
         d.home = home;
         if (hubId !== previousHubId) {
+          if (s.energy) s.energy.moved++;
           const diverted = !s.hubs[previousHubId-1].online || reroute;
           if (diverted) op.diversions++;
           log(s,diverted ? 'diverted' : 'returnPlan',d,{previousHubId});
@@ -265,11 +412,13 @@
     op.returnDuration = s.hubs ? hubs.duration(Math.max(...group.map(d =>
       Math.hypot(d.x-d.home.x,d.y-d.home.y)))) : RETURN_TIME;
     for (const d of group) {
+      if (s.energy) delete d.diversionHome;
       d.returnFrom = point(d);
       d.state = 'returning';
       d.vx = d.vy = 0;
       if (!reroute) log(s,'returning',d);
     }
+    s.energy?.book(group);
     // The ordinary radio snapshot was taken before dispatch. An emergency
     // landing at a different hive changes the robot's isolated network now.
     if (s.mesh?.split) network.refresh(s);
@@ -291,15 +440,29 @@
     let changed = false;
     for (let i = 0; i < h.docks.length;) {
       const d = s.drones[h.docks[i]-1];
+      const goal=d.chargeGoal ?? 100;
+      const before=d.battery;
       d.battery += s.operation.rate*dt;
-      if (d.battery < 100-1e-9) { i++; continue; }
-      d.battery = 100;
+      if (d.battery>=goal-1e-9) d.battery=Math.max(before,goal);
+      if (s.energy) s.energy.added+=d.battery-before;
+      if (d.battery < goal-1e-9) { i++; continue; }
       d.charges++;
       h.cycles++;
       if (s.hubs) s.operation.cycles++;
       h.docks.splice(i,1);
-      d.state = 'done';
-      log(s,'charged',d);
+      if (d.scoutTopup) delete d.scoutTopup;
+      if (d.rescueTopup) delete d.rescueTopup;
+      d.state = d.preflight ? 'loading' : 'done';
+      if (d.preflight) {
+        delete d.preflight;
+        s.operation.loadingUntil=s.time+LOAD_TIME;
+      }
+      if (s.energy) {
+        const partial=d.battery<100-1e-9;
+        if (partial) s.energy.partial++;
+        log(s,'charged',d,{goal,partial,port:d.chargePort});
+        d.chargePort=null;
+      } else log(s,'charged',d);
       changed = true;
     }
     return changed;
@@ -321,13 +484,17 @@
         d.target = d.slot = d.returnFrom = null;
         op.returns++;
         log(s,'home',d);
-        enqueue(s,d);
+        if (s.energy && d.battery>=d.chargeGoal-1e-9) {
+          s.energy.cancel(d.id);
+          d.state='done';
+        } else enqueue(s,d);
         changed = true;
       }
       if (!flying) op.returnAt = null;
     }
     if (changed) fill(s);
-    if (op.loadingUntil !== null && s.time+1e-9 >= op.loadingUntil) takeOff(s,frames);
+    if (op.loadingUntil !== null && s.time+1e-9 >= op.loadingUntil &&
+        (!s.energy || !s.drones.some(d=>d.preflight))) takeOff(s,frames);
   }
 
   function busy(s) {
@@ -349,7 +516,7 @@
     return s.drones.some(d => d.state === 'flight');
   }
 
-  const api = { attach, prepare, remove, setHub, assignHub, load, leave, delivered, returnMove, advance, busy, recover };
+  const api = { attach, prepare, prepareScout, prepareRescue, remove, setHub, assignHub, load, leave, delivered, returnMove, advance, busy, recover };
   if (node) module.exports = api;
   else globalThis.HiveOperation = api;
 })();

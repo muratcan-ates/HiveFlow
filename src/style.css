@@ -1015,3 +1015,33 @@ button:disabled,select:disabled{cursor:default}
 @media(max-height:600px){
   .large #groupBar{display:none}
 }
+
+/* Mission charging adds a compact live readout and a detailed ledger. */
+#energyLive{display:flex;align-items:center;justify-content:space-between;gap:6px 16px;flex-wrap:wrap;
+  padding:8px 16px;color:#d1e6f8;background:#0c2534;border-top:1px solid #244454;font-size:13px}
+#energyLive strong{color:var(--mint)}
+#energyLive #energyReserved{color:#b6e0ff}
+#priorityOption{margin:6px 0}
+#priorityOption label{display:flex;align-items:center;gap:8px;min-height:31px;cursor:pointer}
+#emergency{margin:0;width:17px;height:17px;accent-color:var(--mint)}
+#priorityHint{margin-left:25px;font-size:12px;line-height:1.45;color:#b9cee9}
+#chargeLabel{display:inline!important}
+#ledger #reservationList{margin:8px 0;padding-left:26px;max-height:230px;overflow:auto;color:#cce2fb}
+#reservationList li{padding:5px 8px 5px 0;font-size:13px;overflow-wrap:anywhere}
+#reservationList li+li{border-top:1px solid var(--line)}
+#reservationList:focus-visible{outline:2px solid var(--yellow)}
+#energyForecast,#selectedReservation{color:#9fead5}
+#priorityStats{color:#cfe0fa}
+#tipStops{max-width:250px;white-space:normal}
+.counts{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.counts button{font-size:12px;min-width:0;padding-inline:1px}
+@media(max-width:670px){
+  #energyLive{font-size:12px;justify-content:flex-start;column-gap:10px}
+  .large #energyLive{display:none}
+}
+@media(max-width:470px){
+  #energyLive{padding:7px 10px;font-size:11px}
+  #ledger :is(#energyReport,#priorityReport) dl>div{padding-inline:5px}
+  #ledger :is(#energyReport,#priorityReport) dt{font-size:12px}
+  #ledger :is(#energyReport,#priorityReport) dd{font-size:14px}
+}

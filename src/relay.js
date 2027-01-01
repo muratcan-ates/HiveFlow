@@ -90,7 +90,7 @@
   function withdraw(s, d, state) {
     // A pod still on the loading pad needs another carrier, not a pickup
     // flight. Keep the original task ID and return it to the waiting list.
-    if (d.state === 'loading' || (d.state === 'flight' && d.pendingDeparture && d.leg === 'deliver')) {
+    if (d.state === 'loading' || d.preflight || (d.state === 'flight' && d.pendingDeparture && d.leg === 'deliver')) {
       const task = taskOf(s,d.taskId);
       Object.assign(task,{owner:null, originalOwner:null, status:'waiting', wave:null, slot:null});
       if (s.mesh?.split) s.mesh.write(d.hubId,task);

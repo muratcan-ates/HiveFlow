@@ -6,6 +6,31 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında hem tek düzlemde hem üç irtifa katmanında uçuşları gösteriyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 1.8 · Göreve göre şarj ve acil yardım
+
+İsteğe bağlı yeni şarj kuralıyla robotlar bir sonraki göreve yetecek pil seviyesine ulaştıklarında hazır olur. Yükleme sırasında gerçek teslimat noktasının gidiş ve dönüş bütçesi yeniden hesaplanır. Ek şarj gerekiyorsa görevli robot sıradaki boş noktaya alınır. Dönüşte tahmini şarj aralığı ve noktası ayrılır.
+
+| 1.000 robot, 1.000 kapsül, 12 şarj noktası | Tam | Göreve göre | Göreve göre + acil |
+|---|---:|---:|---:|
+| Son sağlık teslimi (sn) | 600,60 | 578,23 | 299,13 |
+| Son teslim (sn) | 600,90 | 578,23 | 594,57 |
+| Operasyon bitişi (sn) | 914,87 | 661,87 | 694,87 |
+| Tam dolum (sn*) | 914,87 | 1.169,30 | 1.202,60 |
+| Şarjla yüklenen pil puanı | 65.064,76 | 38.024,24 | 40.084,26 |
+| %100 altı kalkış | — | 822 | 822 |
+
+*Tam şarj koşulunda tam dolum süresi gözlemlendi. Göreve göre şarj koşullarında aynı kapasiteyle tam dolum sürdürülürse oluşacak süre tahminidir.*
+
+997 taşıyıcı görev aldı, 3 robot keşif yaptı. Acil yardım seçeneği raporlanmış sağlık malzemelerini öne aldı. Su ve gıda ihtiyaçları dört seçimde atlanırsa öncelik kazandı. Bu deneyde son sağlık teslimi %50,2 daha erken gerçekleşti.
+
+1. **Arıza deneyi → Göreve göre şarj → Başlat** ile 36 robotluk örneği aç. 50. saniyede Görevler panelinde 11 açık rezervasyonu incele.
+2. **Sonuca git** ile 100 kapsülü tamamla. Kısmi dolum, %100 altı kalkış, kullanılan ve iptal edilen randevuları incele.
+3. Standart planda **Sürekli operasyon**, üç kovan, rüzgârlı hava sahası, üç irtifa katmanı ve 1.000 robot seç. Şarj kuralı ve acil yardım önceliği ile farklı koşular dene.
+
+Yeni sınır aynı sahada 1.500 park yeri ve dalga başına en çok 96 taşıyıcıdır. Kovan kapanması enerji veya park kapasitesiyle güvenli dönüş mümkün değilse reddedilir. Arızadan doğan kurtarma ve yedek keşif görevleri gerekirse tam şarj alır. Eski şarj kuralı varsayılan olarak korunur.
+
+[Dokuz koşunun ölçümleri ve model sınırları](docs/goreve-gore-sarj.md)
+
 ## 1.7 · Uyarlı kalkış ve mesajla lider seçimi
 
 **500 robot neden 250 robottan geç bitiriyordu?** Sabit kalkışta 500 robot son kapsülü 3,27 saniye erken teslim etti. Son taşıyıcı döndüğünde 12 şarj yuvasının hâlâ 102,20 saniyelik işi vardı. 250 robotta bu süre 25 saniyeydi. **Görevler → Operasyon süresi** artık teslimat, dönüş ve son şarjı ayrı gösteriyor.
@@ -347,6 +372,7 @@ HTML, CSS ve JavaScript ile çalışır. Test ve derleme için Node.js 20 veya �
 
 ```sh
 node --test
+node scripts/energy-sweep.js
 node scripts/fleet-sweep.js
 node scripts/group-sweep.js
 node scripts/adaptive-sweep.js
@@ -371,6 +397,7 @@ node scripts/build.js
 ```
 
 - Testler görev paylaşımını, yoğunluk ölçümünü, fren sonrası toparlanmayı ve teslimatları kontrol eder. 48 referans koşusunda iki adım arasındaki en küçük mesafe bağımsız olarak da hesaplanır.
+- Enerji taraması 36, 500 ve 1.000 robotta üç şarj ve öncelik kuralını karşılaştırır. Fiziksel teslim ve dönüş kayıtlarını, şarj noktasını, enerji dengesini ve rezervasyonları doğrular.
 - Filo taraması 250 ve 500 robotta ilk pil, şarj yuvası, kalkış ve oylama ayarlarını karşılaştırır. Görev sahiplerini, farklı taşıyıcı sayısını, son dolumu, oy çoğunluğunu ve radyo tüketimini doğrular.
 - Alt sürü taraması 100, 250 ve 500 robotta aynı görevleri gruplar açık ve kapalı olarak çalıştırır. Her filo için ayrıca bir lider arızası sınanır. Tek bir filoyu çalıştırmak için `node scripts/group-sweep.js 500` yeterli.
 - Akıllı aktarım taraması eski aktarım kuralını uyarlı kanalla eşleştirir ve uzun görevde doğrudan iletimi de sınar. Her robotun radyo harcaması filo toplamıyla karşılaştırılır.

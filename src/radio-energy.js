@@ -55,11 +55,11 @@
     // Reuse geometry while the same job, pad and restriction remain in
     // effect. A phase change can precede traffic.prepare() on this tick.
     function budget(d) {
-      const {state,leg,home,slot,taskId,itinerary}=d;
+      const {state,leg,home,slot,taskId,itinerary,diversionHome}=d;
       const closed=s.airspace.closed;
       let b=budgets.get(d);
       if (b && b.plan===itinerary && b.state===state && b.leg===leg && b.home===home &&
-          b.slot===slot && b.taskId===taskId && b.closed===closed) return b;
+          b.slot===slot && b.taskId===taskId && b.closed===closed && b.diversionHome===diversionHome) return b;
       const pickup=leg==='pickup' ? s.tasks[taskId-1].pickup : null;
       const goal=state==='returning' ? home : pickup || slot;
       const booked=itinerary?.phase===state && itinerary.leg===leg && itinerary.goal===goal;
@@ -68,8 +68,8 @@
         next+=allowance(s.airspace,d,goal,state==='scouting' ? d.scanSpeed : 36);
       }
       if (pickup) next+=allowance(s.airspace,pickup,slot);
-      if (state!=='returning') next+=allowance(s.airspace,slot,home);
-      b={plan:itinerary,state,leg,home,slot,taskId,closed,booked,next};
+      if (state!=='returning') next+=allowance(s.airspace,slot,diversionHome || home);
+      b={plan:itinerary,state,leg,home,slot,taskId,closed,booked,next,diversionHome};
       budgets.set(d,b);
       return b;
     }
@@ -113,7 +113,7 @@
     return Object.assign(totals,{available,relayBudget,tx,rx:d=>spend(d,RX,false)});
   }
 
-  const api={attach};
+  const api={attach,allowance,remaining};
   if (typeof module!=='undefined' && module.exports) module.exports=api;
   else globalThis.HiveRadioEnergy=api;
 })();

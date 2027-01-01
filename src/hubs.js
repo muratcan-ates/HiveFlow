@@ -5,6 +5,8 @@
     ? require('./network.js') : globalThis.HiveNetwork;
   const { quote } = typeof module !== 'undefined' && module.exports
     ? require('./traffic.js') : globalThis.HiveTraffic;
+  const {allowance} = typeof module !== 'undefined' && module.exports
+    ? require('./radio-energy.js') : globalThis.HiveRadioEnergy;
   const geo = typeof module !== 'undefined' && module.exports
     ? require('./airspace.js') : globalThis.HiveAirspace;
   const centers = [{ x:125, y:300 }, { x:450, y:145 }, { x:450, y:455 }];
@@ -14,11 +16,12 @@
   const key = p => p.x+','+p.y;
   // Preserve the dispatch heuristic for comparable trials. Check the actual
   // route and wind forecast before offering or swapping a landing pad.
-  const reachable = (s,d,p) => d.battery-(s.airspace ? quote(s,d,p).cost : travelCost(d,p)) >= s.net.reserve;
+  const reachable = (s,d,p) => d.battery-(s.energySafety ? allowance(s.airspace,d,p) :
+    s.airspace ? quote(s,d,p).cost : travelCost(d,p)) >= s.net.reserve;
 
   // Disjoint ground areas. Keep a 14-unit aisle between neighboring
-  // facilities and leave the three scout entry points unoccupied. Each
-  // facility can receive the whole fleet if other sites close.
+  // facilities and leave the three scout entry points unoccupied. The
+  // same 1,500 physical pads serve all fleets of 500 to 1,000 robots.
   function pads(center,lattice,count,scouts) {
     if (count<=100) return lattice(center,100,19,1);
     const half = PAD_PITCH/2, splitX = 229, splitY = centers[0].y;
@@ -46,7 +49,7 @@
       ...center, id:i+1, online:true,
       ports:Math.floor(ports/3)+(i < ports%3 ? 1 : 0),
       docks:[], queue:[], departures:0, delivered:0, cycles:0,
-      pads:pads(center,lattice,count,scouts),
+      pads:pads(center,lattice,Math.min(count,500),scouts),
     }));
   }
 
@@ -70,7 +73,8 @@
     if (index === -1) return null;
     const length = distance(d,site.pads[index]);
     const next = Math.min(...site.free);
-    const ready = Math.max(duration(length),next)+(100-d.battery+travelCost(d,site.pads[index]))/s.operation.rate;
+    const goal=s.energy ? s.energy.goal(site.pads[index]) : 100;
+    const ready = Math.max(duration(length),next)+Math.max(0,goal-d.battery+travelCost(d,site.pads[index]))/s.operation.rate;
     const score = s.hiveMode === 'nearest' ? distance(d,site.hub) : ready;
     return { site, index, ready, score, port:site.free.indexOf(next) };
   }
@@ -136,7 +140,7 @@
       }
     }
     const sites = s.hubs.filter(hub => hub.online).map(hub => ({
-      hub, free:calendar(hub,byId,s.operation.rate),
+      hub, free:s.energy ? s.energy.calendar(hub,moving) : calendar(hub,byId,s.operation.rate),
       pads:hub.pads.filter(p => !occupied.has(key(p))),
     }));
     const routes = [];
@@ -164,14 +168,16 @@
   // land together, then join the real FIFO in robot-ID order.
   function estimate(s,plan) {
     const byId = new Map(s.drones.map(d => [d.id,d]));
-    const service = s.hubs.map(h => calendar(h,byId,s.operation.rate));
+    const moving=s.energy && new Set(plan.map(r=>r.robotId));
+    const service = s.hubs.map(h => s.energy ? s.energy.calendar(h,moving) : calendar(h,byId,s.operation.rate));
     const flight = duration(Math.max(...plan.map(r => distance(byId.get(r.robotId),r.home))));
     let sum = 0;
     for (const {robotId,hubId,home} of plan) {
       const d = byId.get(robotId);
       const free = service[hubId-1];
       const j = free.indexOf(Math.min(...free));
-      const cost = (100-d.battery+travelCost(d,home))/s.operation.rate;
+      const goal=s.energy ? s.energy.goal(home) : 100;
+      const cost = Math.max(0,goal-d.battery+travelCost(d,home))/s.operation.rate;
       free[j] = Math.max(flight,free[j])+cost;
       sum += free[j];
     }

@@ -425,7 +425,7 @@ function flightMap(canvas, controls) {
     ctx.restore();
   }
 
-  function drawHub(h, radius, split) {
+  function drawHub(h, radius, split, crowded = false) {
     const { x, y, online } = h;
     const color = online ? gold : '#ff9187';
     ctx.save();
@@ -445,8 +445,22 @@ function flightMap(canvas, controls) {
     ctx.fillRect(-7,-2,14,4);
     ctx.fillRect(-2,-7,4,14);
     ctx.restore();
-    const text = 'K' + h.id + ' · ' + (local ? 'Yerel' : online ? h.docks.length + '/' + h.ports : 'Kapalı');
-    // Keep labels off the landing pads and out of the HUD at phone scale.
+    if (!crowded) drawHubTag(h,radius,split);
+  }
+
+  function drawHubTag(h,radius,split,crowded=false) {
+    const {x,y,online}=h;
+    const color=online ? gold : '#ff9187';
+    const text='K' + h.id + ' · ' + (online && split ? 'Yerel' : online ? h.docks.length + '/' + h.ports : 'Kapalı');
+    // Dense parking areas have a fixed footprint and can cover the old tag.
+    // Use the clear space across the map. Draw the tag over the live symbols.
+    if (crowded) {
+      const pos=h.id===1 ? {x,y:y+185} : {x:x+226,y};
+      const from=h.id===1 ? {x,y:y+126} : {x:x+126,y};
+      line([from,pos],color+'99',1.8);
+      chip(text,pos.x,pos.y,color);
+      return;
+    }
     const gap = (radius + (mobile ? 34 : 25)) * (h.id === 3 ? -1 : 1);
     const pos = {x,y:y + gap};
     line([{x,y:y + Math.sign(gap)*radius},pos],color+'99',1.8);
@@ -455,8 +469,8 @@ function flightMap(canvas, controls) {
 
   function drawHive(s) {
     if (s.hubs) {
-      const radius = Math.ceil(11 * Math.sqrt(s.drones.length / 3)) + 18;
-      for (const h of s.hubs) drawHub(h,radius,s.mesh.split);
+      const radius = s.drones.length>500 ? 112 : Math.ceil(11 * Math.sqrt(s.drones.length / 3)) + 18;
+      for (const h of s.hubs) drawHub(h,radius,s.mesh.split,s.drones.length>500);
       return;
     }
     const { x, y } = s.hive;
@@ -837,6 +851,12 @@ function flightMap(canvas, controls) {
         ctx.fillRect(x-w/2,top+2,w,5);
         ctx.fillStyle = color;
         ctx.fillRect(x-w/2,top+2,w*d.battery/100,5);
+        if (s.energy && Number.isFinite(d.chargeGoal)) {
+          // Thin marker on the selected aircraft's battery gauge: readiness target.
+          const threshold=x-w/2+w*d.chargeGoal/100;
+          ctx.fillStyle='#fff5bb';
+          ctx.fillRect(threshold-0.6,top,1.2,9);
+        }
       }
     }
     ctx.restore();
@@ -1096,6 +1116,7 @@ function flightMap(canvas, controls) {
     if (dockVisible) drawDock(s, ready);
     if (radio) drawRadioStatus(s, selectedId);
     if (groups) drawLeaders(s,team);
+    if (s.hubs && s.drones.length>500) for (const h of s.hubs) drawHubTag(h,112,s.mesh.split,true);
     const stop = s.disruption;
     if (stop && s.time >= stop.start && s.time < stop.end) {
       const d = s.drones.find(d => d.id === stop.id);

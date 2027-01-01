@@ -468,7 +468,13 @@
     const inTransit = s.operation && !last && !s.net.pending && s.time > 14 &&
       !s.discovery.pending && !s.drones.some(d => d.state === 'scouting') &&
       s.drones.some(active) && s.time < 120000;
-    if (s.net && !inTransit) network.afterStep(s, relay.estimate, relay.award);
+    // During final charging of a stationary large fleet the radio graph is
+    // unchanged. Refresh it for visible samples, outages and new requests.
+    const stationary = s.drones.length>500 && s.operation && !last &&
+      !s.net.pending && s.time>14 && !s.discovery.pending &&
+      s.stats.delivered===s.operation.target && !s.drones.some(d=>active(d) || d.state==='scouting');
+    if (s.net && !inTransit && (!stationary || !s.finalNetwork)) network.afterStep(s, relay.estimate, relay.award);
+    if (s.drones.length>500) s.finalNetwork=!!stationary;
     if (survey) survey.update(frames,DIAMETER);
     else if (s.charging) charging.dispatch(s, DIAMETER);
     else if (s.tasks) relay.launch(s, DIAMETER);
@@ -487,14 +493,19 @@
     const splitDrill = drill==='regroup' || drill==='economy' || leaderDrill;
     const peerDrill = splitDrill || drill==='neighbors' || drill==='silence';
     const layeredDrill = drill === 'altitude' || peerDrill;
-    if (!layeredDrill && !['none','handover','scout','hub','partition','weather'].includes(drill)) throw new RangeError('Unknown drill');
+    if (!layeredDrill && !['none','energy','handover','scout','hub','partition','weather'].includes(drill)) throw new RangeError('Unknown drill');
     const { count = 36, scenario = 'balanced', adaptive, mode:requestedMode,
       densityOverride = null, autoFail = true, autoOutage = true,
       coordination = 'central', peerRange = 120,
       dispatch:dispatchMode = 'fixed', elections = false,
+      chargingPolicy = 'full', emergency = false,
       subswarm = false, channel = 'instant', radioPower = channel==='adaptive', delayMs = 300, loss = 20, seed = 42,
       policy = 'dance', environment = 'off', altitude = 'off', autoSurge = true, target = 100, ports = 12, hiveMode = 'single',
-      power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : layeredDrill || ['hub','partition','weather'].includes(drill) ? {
+      power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : drill==='energy' ? {
+        scenario:'continuous',environment:'wind',altitude:'layers',coordination:'local',
+        channel:'adaptive',subswarm:true,elections:true,seed:4,ports:3,hiveMode:'smart',
+        dispatch:'adaptive',chargingPolicy:'mission',emergency:true,policy:'fairDance',autoFail:false,
+      } : layeredDrill || ['hub','partition','weather'].includes(drill) ? {
         environment:layeredDrill || drill === 'weather' ? 'wind' : 'off',
         altitude:layeredDrill ? 'layers' : 'off',
         coordination:peerDrill ? 'local' : 'central',
@@ -516,6 +527,13 @@
     if (!['central','local'].includes(coordination) ||
         (coordination === 'local' && !['layers','adaptive'].includes(altitude))) {
       throw new RangeError('Local coordination requires multi-layer flights');
+    }
+    if (!['full','mission'].includes(chargingPolicy) || (chargingPolicy==='mission' &&
+        (scenario!=='continuous' || hiveMode==='single' || !['layers','adaptive'].includes(altitude)))) {
+      throw new RangeError('Mission charging requires continuous service, three hives and multiple layers');
+    }
+    if (typeof emergency!=='boolean' || (emergency && chargingPolicy!=='mission')) {
+      throw new RangeError('Medical priority requires mission charging');
     }
     if (!['fixed','adaptive'].includes(dispatchMode) || (dispatchMode==='adaptive' &&
         (scenario!=='continuous' || hiveMode==='single' || !['layers','adaptive'].includes(altitude)))) {
@@ -541,8 +559,8 @@
     }
     let mode = requestedMode;
     const largeFleet = count>100;
-    if (!Number.isInteger(count) || count < 1 || count > 500) {
-      throw new RangeError('count must be an integer from 1 to 500');
+    if (!Number.isInteger(count) || count < 1 || count > 1000) {
+      throw new RangeError('count must be an integer from 1 to 1000');
     }
     if (largeFleet && (scenario!=='continuous' || hiveMode==='single' || !['layers','adaptive'].includes(altitude))) {
       throw new RangeError('More than 100 robots require continuous service, three hives and three flight layers');
@@ -592,7 +610,7 @@
     const moves = drones.map(() => ({ x:0, y:0, dx:0, dy:0, brake:0, risk:0, avoiding:false, heldBy:null }));
     let ticks = 0, remainder = 0, survey;
     const s = {
-      time: 0, drones, zones, stats, scenario, drill, hiveMode, mode, dispatchMode, adaptive: mode !== 'off', densityOverride,
+      time: 0, drones, zones, stats, scenario, drill, hiveMode, mode, dispatchMode, chargingPolicy, emergency, adaptive: mode !== 'off', densityOverride,
       hive: { ...HIVE },
       disruption: scenario === 'braking' ? { id: front.id, start: 9, end: 11.5 } : null,
       corridor: scenario === 'corridor' ? { ...GATE } : null, finished: false,
@@ -621,6 +639,8 @@
             s.events.push({type:'skippedFailure',time:s.time,robotId:null,taskId:null,target:null,
               from:null,bids:0,reason:'noFlight'});
           }
+          if (s.finished && s.net && s.drones.length>500) network.refresh(s);
+          if (s.finished && s.energy) s.energy.finish();
           if (s.finished && s.groups?.active) s.groups.refresh(true);
           // A manual split may exhaust all local work. Stop here instead
           // of consuming the remaining batch or timing out during the pause.
@@ -666,6 +686,10 @@
         };
       }
       if (connected) network.attach(s, power, autoOutage);
+      if (chargingPolicy==='mission') {
+        const energy=typeof module!=='undefined' && module.exports ? require('./energy.js') : globalThis.HiveEnergy;
+        energy.attach(s,environment);
+      }
       if (s.operation) operation.prepare(s);
       if (coordination === 'local') peers.attach(s,peerRange,{channel,delayMs,loss,seed,radioPower});
       if (subswarm) (typeof module!=='undefined' && module.exports ? require('./groups.js') : globalThis.HiveGroups).attach(s,elections);

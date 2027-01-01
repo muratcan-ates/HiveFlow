@@ -29,7 +29,7 @@ test('the legacy weather snapshot samples neighbors before staging the next depa
 });
 
 test('large fleets require a three-hive continuous operation with multiple layers', () => {
-  for (const count of [100.5,501,Infinity]) assert.throws(()=>create({...service,count}),RangeError);
+  for (const count of [100.5,1001,Infinity]) assert.throws(()=>create({...service,count}),RangeError);
   assert.throws(()=>create({count:101}),RangeError);
   assert.throws(()=>create({...service,count:101,hiveMode:'single'}),RangeError);
   assert.throws(()=>create({...service,count:101,altitude:'low',coordination:'central',channel:'instant'}),RangeError);

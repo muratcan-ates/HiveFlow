@@ -8,6 +8,7 @@
   const auction = node ? require('./auction.js') : globalThis.HiveAuction;
   const operation = node ? require('./operation.js') : globalThis.HiveOperation;
   const dispatch = node ? require('./dispatch.js') : globalThis.HiveDispatch;
+  const priority = node ? require('./priority.js') : globalThis.HivePriority;
   const distance = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
   const standby = d => d.role === 'carrier' && d.state === 'done' && !d.target && !d.queue.length;
   const position = ({x,y}) => ({x,y});
@@ -164,7 +165,7 @@
     return index;
   }
 
-  function recruit(s, count) {
+  function recruit(s, count, guard) {
     const info = s.discovery;
     const selected = [];
     // These slots have already been charged to the region's allocation.
@@ -184,7 +185,8 @@
     // The original dance rule covers every sector once when capacity permits.
     const covered = s.zones.map(z => z.delivered+z.assigned > 0 || selected.some(t => t.target === z.id));
     while (selected.length < count) {
-      const index = nextZone(s,waiting,covered);
+      const preferred = guard ? priority.choose(s.zones,guard) : -1;
+      const index = preferred<0 ? nextZone(s,waiting,covered) : preferred;
       if (index === -1) break;
       const z = s.zones[index];
       const task = waiting[index].shift();
@@ -200,6 +202,7 @@
 
   function launchWave(s,frames,records) {
     const info = s.discovery;
+    const guard = s.emergency ? {protected:0} : null;
     const available = s.drones.filter(d => standby(d) && d.hops != null);
     if (!available.length) return false;
     if (s.operation) {
@@ -212,13 +215,13 @@
     if (s.mesh?.split) {
       const batch = s.mesh.select(available,(view,tasks,count) => {
         for (const z of view.zones) z.signal = strength(z);
-        return recruit({...view,tasks,hubs:s.hubs},count);
+        return recruit({...view,tasks,hubs:s.hubs},count,guard);
       });
       if (!batch) return false;
       ({crew,selected} = batch);
     } else {
       const limit = adaptive ? dispatch.size(s,available.length) : capacity;
-      selected = recruit(s,limit);
+      selected = recruit(s,limit,guard);
       if (!selected.length) return false;
       crew = available.slice(0,selected.length);
     }
@@ -251,6 +254,7 @@
       allocations[task.target]++;
     }
     if (s.operation) {
+      if (guard) priority.commit(s,selected,guard);
       operation.load(s,selected.length);
       return true;
     }
@@ -278,6 +282,9 @@
       // when the known backlog drains, but never spin on an offline report.
       if (record.lastSweep !== undefined && (info.wave === record.lastSweep ||
           (info.wave < record.lastSweep + REVISIT_WAVES && s.zones.some(z => z.waiting)))) continue;
+      if (s.energy && s.drones.some(d=>d.scoutTopup &&
+          (d.state==='charging' || d.state==='waiting') &&
+          (!s.mesh.split || d.hubId===record.index+1))) return true;
       const entry = scoutStart(zone);
       const candidates = s.drones.filter(d => {
         if (!standby(d) || d.hops == null || s.net.reservations.has(d.id)) return false;
@@ -285,10 +292,12 @@
         // Budget the search strip and the trip home before leaving the pad.
         const cost = s.operation ? network.travelCost(d,entry) + network.travelCost(entry,zone) +
           network.travelCost(zone,d.home) : network.travelCost(d,zone);
-        return d.battery - cost >= s.net.reserve;
+        return (s.energy ? 100 : d.battery) - cost >= s.net.reserve;
       });
       if (!candidates.length) continue;
-      const d = candidates.sort((a,b) => distance(a,zone)-distance(b,zone) || a.id-b.id)[0];
+      const ready = d => s.energy && d.battery>=100-1e-9 ? 1 : 0;
+      const d = candidates.sort((a,b) => ready(b)-ready(a) || distance(a,zone)-distance(b,zone) || a.id-b.id)[0];
+      if (s.energy && !operation.prepareScout(s,d)) return true;
       const from = zone.scoutId;
       if (s.operation) {
         record.relief = { from };
@@ -367,6 +376,7 @@
       return { index, total:Math.floor(base/3)+(index < base%3 ? 1 : 0), priority:3-index,
         seen:0, firstSeen:[], packet:null, slots:lattice(z,MAX_NEEDS,18,3) };
     });
+    if (s.emergency) priority.attach(s);
     s.stats.minDistance = Math.min(s.zones[1].y-s.zones[0].y,s.zones[2].y-s.zones[1].y);
 
     function add(target,amount,reason) {
@@ -463,7 +473,7 @@
       // This flight plane is exclusive. A new departure would delay even
       // a reserved responder until the whole group returned. Hold the plane
       // only while an actual, reachable, energy-feasible bid is in flight.
-      if (hub && s.net.reservations.size) {
+      if (hub && (s.net.reservations.size || (s.energy && s.net.pending && operation.prepareRescue(s)))) {
         idleSince = null;
         return;
       }

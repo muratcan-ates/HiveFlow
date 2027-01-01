@@ -24,7 +24,9 @@
   <script defer src="src/relay.js"></script>
   <script defer src="src/charging.js"></script>
   <script defer src="src/dispatch.js"></script>
+  <script defer src="src/energy.js"></script>
   <script defer src="src/operation.js"></script>
+  <script defer src="src/priority.js"></script>
   <script defer src="src/discovery.js"></script>
   <script defer src="src/engine.js"></script>
   <script defer src="src/atlas.js"></script>
@@ -61,7 +63,7 @@
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v1.7.0</span>
+      <span class="version">v1.8.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -79,6 +81,7 @@
           <label for="drill"><svg aria-hidden="true"><use href="#i-transfer"/></svg>Arıza deneyi</label>
           <div class="select"><select id="drill" aria-describedby="drillHint" autocomplete="off">
             <option value="none">Standart plan</option>
+            <option value="energy">Göreve göre şarj</option>
             <option value="election">Lider seçimi</option>
             <option value="leadership">Lider devri</option>
             <option value="economy">Akıllı aktarım</option>
@@ -200,8 +203,14 @@
           <span title="Kovana doğru uçan robotlar">Dönüşte <b id="onReturn">0</b></span>
           <span title="Şarj noktası bekleyen robotlar">Sırada <b id="inQueue">0</b></span>
           <span title="Şu anda yeni kapsül yükleyen robotlar">Yüklemede <b id="loading">0</b></span>
-          <span title="Tamamlanan şarj sayısı">Tam dolum <b id="fullCharges">0</b></span>
+          <span title="Tamamlanan şarj sayısı"><span id="chargeLabel">Tam dolum</span> <b id="fullCharges">0</b></span>
           <span title="Daha önce görev yapmış taşıyıcıların yeni kapsülle kalkış sayısı">Yeni yük <b id="reloads">0</b></span>
+        </div>
+        <div id="energyLive" role="group" aria-label="Göreve göre şarj durumu" hidden>
+          <strong>Şarj planı</strong>
+          <span id="energyPartial"></span>
+          <span id="energyReserved"></span>
+          <span id="energyEarly"></span>
         </div>
         <div id="scoutBar" role="group" aria-label="Keşif ve görev dağılımı" hidden>
           <span title="Bağlantısız robotlar dahil, arızalanmamış keşif robotları"><svg aria-hidden="true"><use href="#i-scout"/></svg>Keşif <b id="scoutCount">—</b></span>
@@ -306,6 +315,7 @@
           <button data-count="100" aria-pressed="false">100</button>
           <button data-count="250" aria-pressed="false" disabled>250</button>
           <button data-count="500" aria-pressed="false" disabled>500</button>
+          <button data-count="1000" aria-pressed="false" disabled>1.000</button>
         </div>
         <p id="fleetHint"></p>
         <div id="discoveryControls" hidden>
@@ -343,6 +353,17 @@
             </select><svg aria-hidden="true"><use href="#i-chevron"/></svg></div>
           </div>
           <p id="dispatchLive" hidden></p>
+          <div id="energyChoice" class="policyRow" hidden>
+            <label for="chargingPolicy">Şarj kuralı</label>
+            <div class="select"><select id="chargingPolicy">
+              <option value="full" selected>Tam dolum</option>
+              <option value="mission">Göreve göre</option>
+            </select><svg aria-hidden="true"><use href="#i-chevron"/></svg></div>
+          </div>
+          <div id="priorityOption" hidden>
+            <label><input type="checkbox" id="emergency" aria-describedby="priorityHint">Acil yardım önceliği</label>
+            <p id="priorityHint">Sağlık malzemesine öncelik verilir. Uzun süre bekleyen su ve gıda talepleri de sıra alır.</p>
+          </div>
           <div id="coordinationChoice" class="policyRow" hidden>
             <label for="coordination">Uçuş planı</label>
             <div class="select"><select id="coordination">
@@ -472,6 +493,33 @@
         <p id="networkSummary"></p>
         <p id="chargeSummary" hidden></p>
         <div id="operationReport" hidden>
+          <section id="energyReport" aria-labelledby="energyTitle" hidden>
+            <h3 id="energyTitle">Göreve göre şarj</h3>
+            <p id="energySummary"></p>
+            <dl>
+              <div><dt>Kısmi dolum</dt><dd id="partialCharges"></dd></div>
+              <div><dt>%100 altı kalkış</dt><dd id="earlyDepartures"></dd></div>
+              <div><dt>Aktif rezervasyon</dt><dd id="reservedCharges"></dd></div>
+            </dl>
+            <p id="energyBookings"></p>
+            <p id="energyForecast"></p>
+            <p id="selectedReservation" hidden></p>
+            <details id="reservationDetails">
+              <summary>Aktif şarj rezervasyonları</summary>
+              <ol id="reservationList" tabindex="0" aria-label="Planlanan şarj zamanları"></ol>
+              <p>Planlanan saatler tahminidir. Gerçek şarj, boş yuva ve iniş durumuna bağlıdır.</p>
+            </details>
+          </section>
+          <section id="priorityReport" aria-labelledby="priorityTitle" hidden>
+            <h3 id="priorityTitle">Acil yardım · A bölgesi</h3>
+            <p id="prioritySummary"></p>
+            <dl>
+              <div><dt>İlk sağlık teslimi</dt><dd id="priorityFirst"></dd></div>
+              <div><dt>Son sağlık teslimi</dt><dd id="priorityLast"></dd></div>
+              <div><dt>İlk 5 dk</dt><dd id="priority300"></dd></div>
+            </dl>
+            <p id="priorityStats"></p>
+          </section>
           <section id="electionReport" aria-labelledby="electionTitle" hidden>
             <h3 id="electionTitle">Mesajla lider seçimi</h3>
             <p id="electionSummary"></p>
@@ -663,6 +711,8 @@
         <div class="select"><select id="eventGroup">
           <option value="mission">Keşif ve görev</option>
           <option value="rescue">Devir ve roller</option>
+          <option id="energyFilter" value="energy" hidden>Şarj planı</option>
+          <option id="priorityFilter" value="priority" hidden>Acil yardım</option>
           <option id="electionFilter" value="elections" hidden>Lider seçimleri</option>
           <option id="dispatchFilter" value="dispatchShare" hidden>Kalkış paylaşımı</option>
           <option id="groupFilter" value="groups" hidden>Alt sürüler</option>
@@ -714,6 +764,10 @@
     <article>
       <h2 id="guideTitle">Kovan modeli nasıl çalışıyor?</h2>
       <p>HiveWing taşıyıcıları HivePod kapsüllerini yardım bölgelerine götürür. Bir kapsül ancak iniş süresi dolduğunda teslim edilmiş sayılır. Harita ve talepler kurgusaldır.</p>
+      <h3>Göreve göre şarj</h3>
+      <p><b>Arıza deneyi → Göreve göre şarj → Başlat</b> ile 36 robotu ve üç şarj noktasını izle. <b>Görevler → Şarj planı</b> altında dönüşte ayrılan noktaları ve kısmi dolumları incele. Bir robot seçtiğinde hedef pil ve varsa rezervasyon görünür.</p>
+      <p>Kendi planında üç kovanı, bir hava sahasını ve çok katmanlı irtifayı aç. <b>Şarj kuralı → Göreve göre</b> seçeneği gidiş, dönüş ve pil rezervini dikkate alır. Pil yetmezse kalkıştan önce ek şarj yapılır. İniş ve şarj saatleri tahminidir. Rapor, operasyonun gerçek bitişini ve sonrasında şarj sürerse tam dolumun ne zaman gerçekleşebileceğini ayrı gösterir.</p>
+      <p><b>Acil yardım önceliği</b> sağlık malzemelerini önce yükler. Su ve gıda talepleri dört seçimde atlanırsa öncelik kazanır. <b>Görevler → Acil yardım</b> ile kararları ve fiilî teslimatları izleyebilirsin.</p>
       <h3>Mesajla lider seçimi</h3>
       <p><b>Arıza deneyi → Lider seçimi → Başlat</b> ile kovanlar ayrıldığında grubun nasıl lider seçtiğini izle. 23. saniyede duraklat, HF-025’i seç ve 1× hızda devam et. 24. saniyedeki arızadan sonra HF-025 oy bekler. Turuncu çember adayı, turkuaz baklava onay alan lideri gösterir.</p>
       <p>Aday kendi oyuyla başlar. Üyelerin yarısından fazlasının oyunu alınca lider olur. Üç turda çoğunluk sağlanamazsa grup iki saniye bekler. Kesikli turuncu çember bu beklemeyi gösterir. Oylama sürerken robotlar uçuşlarına devam eder ve adayın irtifa önerisi öncelik kazanmaz.</p>
@@ -726,7 +780,7 @@
       <h3>Büyük filolar</h3>
       <p>Uyarlı kalkışta bir kapsülü yüklemeden önce farklı bir kovanın taşıyıcısı seçilebilir. <b>Görevler → Kalkış paylaşımı</b> bu kararları gösterir. Arıza nedeniyle kapsül devri ayrıca sayılır. Kovanlar ayrıyken aralarında yeni paylaşım yapılmaz.</p>
       <p>Üç kovanlı ve çok katmanlı uçuşta <b>Kalkış dalgası → Uyarlı</b> seç. İlk dalgadan sonra kalan yük dalgalara dağıtılır. Son dalganın büyüklüğünü ayarlarda, en geniş dalgayı ve görev alan farklı taşıyıcıları <b>Görevler</b> ekranında görebilirsin. Aynı koşullarda <b>Sabit</b> seçeneğini de dene. Operasyon süresini karşılaştırırken son teslimden sonra dönüş ve şarj için geçen süreye dikkat et.</p>
-      <p>250 veya 500 robot için sürekli operasyonda üç kovanı ve bir hava sahasını aç. İrtifayı <b>Üç katman</b> veya <b>Akıllı seçim</b> yap. Tüm filo aynı anda kalkmaz. Dalga başına taşıyıcı sınırı robot sayısının altında görünür.</p>
+      <p>250, 500 veya 1.000 robot için sürekli operasyonda üç kovanı ve bir hava sahasını aç. İrtifayı <b>Üç katman</b> veya <b>Akıllı seçim</b> yap. Tüm filo aynı anda kalkmaz. Dalga başına taşıyıcı sınırı robot sayısının altında görünür.</p>
       <h3>Akıllı aktarım</h3>
       <p><b>Arıza deneyi → Akıllı aktarım → Başlat</b> ile 36 robotun plan paylaşımını izle. Mavi halka son seçilen aracı robotu kısa süre gösterir. Haritadan bir robot seçtiğinde radyo tüketimi o robota ait olur. <b>Görevler → Akıllı aktarım</b> bölümünden son kararı, <b>Aracı değişimleri</b> filtresinden önceki seçimleri inceleyebilirsin.</p>
       <p><b>Plan kanalı → Uyarlı</b> ile yeni planlar, yeni komşular ve kalkış sırası bekleyen robotlar öncelik alır. Değişmeyen bir plan normalde dörtten az komşu varsa 1 saniye, daha kalabalık bir grupta 1,5 saniye sonra yeniden gönderilir. Kalkış dalgası da uyarlıysa en az 12 komşusu olan robot, karar beklemeyen alıcılara aynı planı 3 saniye arayla gönderir. <b>Atlanan</b> oranı olası doğrudan gönderimler içinde bilinçli olarak atlananların payıdır. Kayıp paketler ve pil nedeniyle engellenenler bu sayıya girmez.</p>
