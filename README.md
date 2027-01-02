@@ -6,6 +6,22 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında hem tek düzlemde hem üç irtifa katmanında uçuşları gösteriyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 2.6 · Enerji duyarlı fiziksel yer değiştirme
+
+v2.5 hızlı transfer modu korunur. İsteğe bağlı ikinci kural, bütün teslimatlar ve normal dönüşler tamamlandıktan sonra güvenli transferlerin tahmini filo hazırlık kazancı ile muhafazakâr enerji maliyetini karşılaştırır. Yeterli fayda yoksa ek uçuş başlatılmaz; pil maliyeti, tahminler ve ekonomik retler ayrı raporlanır.
+
+| Robot/kapsül · tohum/koşul | 2.5 hazır (sn) | 2.6 hazır (sn) | Transfer 2.5 → 2.6 | Transfer tüketimi 2.5 → 2.6 (pil puanı) |
+|---|---:|---:|---:|---:|
+| 500/100 · 42/kesinti | 151,53 | 167,90 | 27 → 17 | 173,46 → 103,97 |
+| 500/100 · 17/%50 kayıp | 152,50 | 168,07 | 25 → 19 | 164,00 → 114,76 |
+| 500/100 · 42/elle kesintisiz | 123,83 | 124,33 | 11 → 9 | 73,51 → 60,60 |
+| 1.000/100 · 42/kesinti | 230,93 | 229,87 | 75 → 74 | 539,52 → 516,60 |
+| 1.000/100 · 17/elle kesintisiz | 201,33 | 198,50 | 55 → 54 | 408,31 → 408,60 |
+
+Beş transfer etkin koşulda 193 → 173 transfer; transfer enerjisi 1358,80 → 1204,53 pil puanı (%11,35 azalma). Sekiz eşlenmiş koşuda görev kalkışı, teslim ve normal dönüş kayıtları aynı kaldı. 500/100 standart koşulda hazır bitiş 16,37 sn uzarken 1.000/100'de 1,06 sn kısaldı. Ayrılmış tohum 17 koşulunda transfer enerjisi %0,07 arttı: her senaryoda tasarruf garantisi yoktur. Tam talepte standart 1.000/1.000 hazır bitiş 615,20 sn, stres koşulu 613,00 sn; kalan şarj işi için iyimser fiziksel alt sınırlar 611,68 ve 609,99 sn olduğundan terminal sıra/transfer değişikliğiyle 600 sn hedefi karşılanamaz. Yeni seçenek varsayılan kapalıdır.
+
+**Arıza deneyi → Enerji duyarlı yer değiştirme → Başlat.** 500 robot/100 kapsüllük örnek, görev raporu ve dört ek CSV alanı. `npm run efficiency` veya `node scripts/efficiency-sweep.js 1000 100 42 disrupted both`. `npm run terminalbound` ile şarj işi alt sınırı incelenebilir. [Algoritma, deneyler ve sınırlar](docs/enerji-duyarli-yer-degistirme.md)
+
 ## 2.5 · Kovanlar arası fiziksel yer değiştirme
 
 Bütün hedef kapsüller teslim edilip normal görev dönüşleri tamamlandıktan sonra şarj kuyruğundaki uygun taşıyıcı, daha az yüklü kovana gerçek simülasyon uçuşuyla geçebilir. Boş fiziksel park, pil rezervi, üç şarj projeksiyonu ve ortak hava sahası denetlenir; kapsülsüz uçuşlar görev veya teslimat sayılmaz. Erken transfer varyantı son teslimi geciktirdiği için reddedildi.

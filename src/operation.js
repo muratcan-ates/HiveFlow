@@ -88,6 +88,7 @@
     if (s.chargeBalance) s.operation.balanceReturn={evaluated:0,accepted:0,guardRejected:0,energySaved:0,readySaved:0,tailSaved:0,arrivalSaved:0,last:null};
     if (s.relocation) s.operation.relocation={evaluated:0,accepted:0,arrived:0,failed:0,rejected:0,
       energy:0,seconds:0,readySaved:0,active:0,peak:0,last:null};
+    if (s.relocationEfficiency) Object.assign(s.operation.relocation,{plannedEnergy:0,forecastTailSaved:0,deferred:0});
     if (s.multiObjective) s.operation.multiReturn={evaluated:0,accepted:0,guardRejected:0,energySaved:0,readySaved:0,tailSaved:0,arrivalSaved:0,last:null};
   }
 
@@ -210,6 +211,7 @@
     if (s.priority?.waiting) return;
     const result=relocation.plan(s);
     r.evaluated+=result.evaluated;
+    if (s.relocationEfficiency) r.deferred+=result.deferred??0;
     const equal=(a,b)=>!!a && !!b && a.x===b.x && a.y===b.y;
     function reject() { r.rejected++; }
     for (const route of result.routes.slice(0,1)) {
@@ -249,9 +251,13 @@
       r.peak=Math.max(r.peak,r.active);
       r.accepted++;
       r.readySaved+=saved;
+      if (s.relocationEfficiency) {
+        r.plannedEnergy+=flight.cost;
+        r.forecastTailSaved+=route.tailSaved;
+      }
       op.parallel.reservedPeak=Math.max(op.parallel.reservedPeak,s.discovery.waveSize-capacity(s));
       log(s,'relocateStart',d,{sourceHubId:from.id,destHubId:to.id,
-        seconds,energy:flight.cost,readySaved:saved});
+        seconds,energy:flight.cost,readySaved:saved,...(s.relocationEfficiency?{tailSaved:route.tailSaved}:{})});
       r.last=s.events.at(-1);
       fill(s);
     }

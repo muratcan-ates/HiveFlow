@@ -6,10 +6,10 @@ const {options}=require('./dynamic-sweep.js');
 const sum=s=>s.drones.reduce((n,d)=>n+d.battery,0);
 const evt=(s,type)=>s.events.filter(e=>e.type===type);
 const fmt=x=>x==null?'—':x.toFixed(2).replace('.',',');
-function trial(count,relocation,seed=count===36?4:42,schedule='disrupted',target=count<=100?100:1000) {
+function trial(count,relocation,seed=count===36?4:42,schedule='disrupted',target=count<=100?100:1000,efficiency=false,quiet=false) {
   const small=count<=100;
   const s=create({...options,count,target,ports:small?3:12,
-    seed,loss:schedule==='stress'?50:20,dynamicCapacity:true,predictiveCharging:true,adaptiveFleet:true,multiObjective:true,chargeBalance:true,relocation});
+    seed,loss:schedule==='stress'?50:20,dynamicCapacity:true,predictiveCharging:true,adaptiveFleet:true,multiObjective:true,chargeBalance:true,relocation,relocationEfficiency:efficiency});
   const initial=sum(s);
   if(schedule!=='clear')for(const [t,cmd,value] of [[18,'setRestriction',true],[20,'setPartition',true],
     [45,'setRestriction',false],[60,'setPartition',false]]){
@@ -87,19 +87,25 @@ function trial(count,relocation,seed=count===36?4:42,schedule='disrupted',target
     assert.equal(r.failed,0);assert.equal(r.active,0);assert.equal(r.accepted,r.arrived);
     assert(r.peak<=4&&r.energy>=0&&r.seconds>=0&&r.readySaved>=0);
     const starts=evt(s,"relocateStart"),arrivals=evt(s,"relocateArrive");
-    assert(starts.every(x=>x.time>=op.lastDelivery-1e-8));
+    assert(starts.every(x=>x.time>=Math.max(op.lastDelivery,evt(s,'home').at(-1).time)-1e-8));
     assert.equal(new Set(starts.map(x=>x.robotId)).size,starts.length);
     assert(s.drones.every(d=>!d.relocating));
     assert(Math.abs(r.energy-arrivals.reduce((n,x)=>n+x.energy,0))<1e-6);
     assert(Math.abs(r.seconds-arrivals.reduce((n,x)=>n+x.seconds,0))<1e-6);
     assert(Math.abs(r.readySaved-starts.reduce((n,x)=>n+x.readySaved,0))<1e-6);
+    if(efficiency){
+      assert(Number.isInteger(r.deferred)&&r.deferred>=0&&r.deferred<=r.evaluated);
+      assert(Math.abs(r.plannedEnergy-starts.reduce((n,x)=>n+x.energy,0))<1e-6);
+      assert(Math.abs(r.forecastTailSaved-starts.reduce((n,x)=>n+x.tailSaved,0))<1e-6);
+      assert(starts.every(x=>x.tailSaved>0));
+    } else assert(!('plannedEnergy' in r));
   } else assert(!r);
   const lastHome=evt(s,'home').at(-1).time;
-  const row=[count,seed,schedule,relocation?'2.5':'2.4',op.dispatch.unique,
+  const row=[count,seed,schedule,efficiency?'2.6':relocation?'2.5':'2.4',op.dispatch.unique,
     fmt(s.zones[0].service.last),fmt(op.lastDelivery),fmt(lastHome),fmt(s.time),fmt(s.time-op.lastDelivery),
     fmt(s.time-lastHome),fmt(s.airspace.energy+s.peers.channel.energy.total),fmt(e.added),fmt(e.fullAt),
     d?.accepted??'—',q?.accepted??'—',q?.queueReorders??'—',early?.robots??'—',p.reservedPeak, f?.evaluated??'—',f?.accepted??'—',m?.evaluated??'—',m?.accepted??'—',md?.evaluated??'—',md?.accepted??'—',mr?.evaluated??'—',mr?.accepted??'—',mr?.guardRejected??'—',mq?.evaluated??'—',mq?.accepted??'—',bd?.evaluated??'—',bd?.accepted??'—',br?.evaluated??'—',br?.accepted??'—',br?.guardRejected??'—',b?.samples??'—',fmt(b?.peak),...(b?b.byHive.flatMap(h=>[fmt(h.peakWork),fmt(h.busySeconds),fmt(h.idleSeconds),h.peakQueue]):Array(12).fill('—')),r?.evaluated??'—',r?.accepted??'—',r?.arrived??'—',r?.failed??'—',r?.rejected??'—',fmt(r?.energy),fmt(r?.seconds),fmt(r?.readySaved),r?.peak??'—'];
-  console.log('| '+row.join(' | ')+' |');
+  if(!quiet) console.log('| '+row.join(' | ')+' |');
   return {s,lastHome,wall:performance.now()-start};
 }
 if(require.main===module){

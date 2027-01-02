@@ -64,7 +64,7 @@
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v2.5.0</span>
+      <span class="version">v2.6.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -85,6 +85,7 @@
             <option value="fleetplan">Öngörülü filo planı</option>
             <option value="objective">Çok hedefli optimizasyon</option>
             <option value="chargebalance">Dinamik şarj yükü</option>
+            <option value="relocationefficiency">Enerji duyarlı yer değiştirme</option>
             <option value="relocation">Kovanlar arası yer değiştirme</option>
             <option value="predictive">Öngörülü şarj</option>
             <option value="dynamic">Dinamik kapasite</option>
@@ -414,6 +415,10 @@
             <label><input type="checkbox" id="relocation" aria-describedby="relocationHint">Kovanlar arası yer değiştirme</label>
             <p id="relocationHint">Tüm teslimatlar tamamlandıktan sonra uygun boş taşıyıcılar, şarj yükünü hafifletmek için kapsülsüz olarak başka kovana geçebilir. Her uçuş simülasyonun güvenlik, pil ve kapasite sınırlarına tabidir.</p>
           </div>
+          <div id="relocationEfficiencyOption" hidden>
+            <label><input type="checkbox" id="relocationEfficiency" aria-describedby="relocationEfficiencyHint">Enerji duyarlı yer değiştirme</label>
+            <p id="relocationEfficiencyHint">Teslimatlar ve normal dönüşler bitince pil maliyetiyle tahmini filo hazırlık kazancını birlikte değerlendirir. Ek uçuşun yeterli fayda sağlaması gerekir.</p>
+          </div>
           <div id="priorityOption" hidden>
             <label><input type="checkbox" id="emergency" aria-describedby="priorityHint">Acil yardım önceliği</label>
             <p id="priorityHint">Sağlık malzemesine öncelik verilir. Uzun süre bekleyen su ve gıda talepleri de sıra alır.</p>
@@ -657,6 +662,15 @@
             </dl>
             <p id="relocationCost"></p>
             <p id="relocationForecast"></p>
+            <div id="relocationEfficiencyReport" hidden>
+              <h4>Enerji duyarlı seçim</h4>
+              <dl>
+                <div><dt>Ekonomi eşiğinde elenen</dt><dd id="relocationDeferred"></dd></div>
+                <div><dt>Planlanan uçuş maliyeti</dt><dd id="relocationPlannedEnergy"></dd></div>
+                <div><dt>Tahmini filo ufku farkı</dt><dd id="relocationTailSaved"></dd></div>
+              </dl>
+              <p>Planlanan maliyet ve karar başına tahminler, ölçülen uçuş tüketimi veya gerçekleşen süre tasarrufu değildir.</p>
+            </div>
             <p id="relocationLast"></p>
             <p>Hazırlık süresi farkı bir karar tahminidir; gerçekleşen süre veya enerji tasarrufu değildir. Gerçek fiziksel uçuş maliyeti ayrı ölçülür.</p>
           </section>
@@ -938,6 +952,9 @@
     <article>
       <h2 id="guideTitle">Kovan modeli nasıl çalışıyor?</h2>
       <p>HiveWing taşıyıcıları HivePod kapsüllerini yardım bölgelerine götürür. Bir kapsül ancak iniş süresi dolduğunda teslim edilmiş sayılır. Harita ve talepler kurgusaldır.</p>
+      <h3>Enerji duyarlı yer değiştirme</h3>
+      <p><b>Arıza deneyi → Enerji duyarlı yer değiştirme → Başlat</b> ile 500 robot ve 100 kapsüllük örneği çalıştır. Görevler raporunda ekonomik eşik nedeniyle elenen adayları, tahmini uçuş maliyetini ve gerçek tüketimi ayrı incele. Daha az enerji harcamak için güvenli bir transfer bile atlanabilir.</p>
+      <p>Standart planda <b>Kovanlar arası yer değiştirme</b> açıldığında enerji duyarlı seçim devreye alınabilir. Yeni seçenek teslimat ve normal dönüşler tamamlanmadan müdahale etmez.</p>
       <h3>Kovanlar arası yer değiştirme</h3>
       <p><b>Arıza deneyi → Kovanlar arası yer değiştirme → Başlat</b> ile son teslimattan sonra uygun kapsülsüz taşıyıcıların kovanlar arasındaki uçuşlarını izle. Standart planda <b>Dinamik şarj yükü</b> etkinse yeni seçeneği ayrıca açabilirsin.</p>
       <p><b>Görevler → Kovanlar arası yer değiştirme</b> bölümünde başlatılan ve fiziksel olarak tamamlanan transferler ile pil maliyetini incele. Güvenli ve faydalı aday yoksa transfer yapılmayabilir. Hazırlık farkı yalnızca tahmindir.</p>

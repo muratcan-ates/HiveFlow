@@ -28,7 +28,9 @@
   }
 
   function plan(s) {
+    const efficient=s.relocationEfficiency===true;
     const result={evaluated:0,routes:[],readySaved:0,tailSaved:0};
+    if (efficient) result.deferred=0;
     if (!s.relocation || !s.energy?.project || !s.energy.outboundForecast || !s.airspace ||
         !s.operation?.parallel || s.finished || s.stranded ||
         s.mesh?.split || s.mesh?.awaiting || s.net.blackout || s.net.pending ||
@@ -92,7 +94,12 @@
           for (const {p,length} of nearest) {
             const estimate=duration(s.energy.goal(p)-d.battery+length/24,rate);
             if (estimate>oldWork+MAX_NOMINAL_WORK+EPS) continue;
-            const merit=(oldReady-dest.tail)*.055 + oldWork*.7 - length/24*.6;
+            // The energy-aware mode's shortlist approximates saved source
+            // port time per flight point. Exact robust forecasts below,
+            // not this inexpensive estimate, decide admissibility.
+            const merit=efficient
+              ? (oldWork/source.h.ports)/Math.max(1,length/24)+(oldReady-dest.tail)*.0005
+              : (oldReady-dest.tail)*.055 + oldWork*.7 - length/24*.6;
             offers.push({d,source,dest,p,oldWork,merit});
           }
         }
@@ -134,7 +141,19 @@
         tailSaved=Math.min(tailSaved,saved);
       }
       if (!ok) continue;
-      const score=tailSaved*4+readySaved*.04-flight.seconds*.4-flight.cost*.4;
+      let score=tailSaved*4+readySaved*.04-flight.seconds*.4-flight.cost*.4;
+      if (efficient) {
+        // Charge to replace the flight's conservative energy would take
+        // this long on one charger, or this much average time across all
+        // target ports. Do not pay that opportunity cost for a smaller
+        // projected global-tail gain, even when other guards permit it.
+        const budget=Math.max(1,upper,flight.cost);
+        const ratio=tailSaved/budget;
+        if (ratio<1/(rate*dest.h.ports)) {result.deferred++;continue;}
+        // Dominant objective: conservative ready-tail seconds per battery
+        // point. A bounded individual-readiness bonus breaks near ties.
+        score=ratio+Math.min(1,readySaved/200)*.005;
+      }
       const route={robotId:d.id,hubId:dest.h.id,home:p,fromHubId:source.h.id,
         seconds:flight.seconds,cost:flight.cost,allowance:upper,work,quotedWork,oldWork,readySaved,tailSaved};
       if (!best || score>best.score+EPS) best={route,score};
