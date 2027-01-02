@@ -25,6 +25,7 @@
   <script defer src="src/charging.js"></script>
   <script defer src="src/dispatch.js"></script>
   <script defer src="src/energy.js"></script>
+  <script defer src="src/relocation.js"></script>
   <script defer src="src/operation.js"></script>
   <script defer src="src/priority.js"></script>
   <script defer src="src/discovery.js"></script>
@@ -63,7 +64,7 @@
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v2.4.0</span>
+      <span class="version">v2.5.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -84,6 +85,7 @@
             <option value="fleetplan">Öngörülü filo planı</option>
             <option value="objective">Çok hedefli optimizasyon</option>
             <option value="chargebalance">Dinamik şarj yükü</option>
+            <option value="relocation">Kovanlar arası yer değiştirme</option>
             <option value="predictive">Öngörülü şarj</option>
             <option value="dynamic">Dinamik kapasite</option>
             <option value="parallel">Eş zamanlı kovanlar</option>
@@ -206,7 +208,7 @@
         </section>
         <div id="operationBar" role="group" aria-label="Kovana dönüş, şarj ve yükleme" hidden>
           <span title="Şarjdaki robotlar ve açık şarj noktaları"><svg aria-hidden="true"><use href="#i-charge"/></svg>Şarj <b id="occupied">—</b></span>
-          <span title="Kovana doğru uçan robotlar">Dönüşte <b id="onReturn">0</b></span>
+          <span title="Kovana doğru uçan robotlar (varsa kapsülsüz yer değiştirme uçuşları dahil)">Dönüşte <b id="onReturn">0</b></span>
           <span title="Şarj noktası bekleyen robotlar">Sırada <b id="inQueue">0</b></span>
           <span title="Şu anda yeni kapsül yükleyen robotlar">Yüklemede <b id="loading">0</b></span>
           <span title="Tamamlanan şarj sayısı"><span id="chargeLabel">Tam dolum</span> <b id="fullCharges">0</b></span>
@@ -221,12 +223,13 @@
           <span id="fleetPlanLive" hidden></span>
           <span id="objectiveLive" hidden></span>
           <span id="balanceLive" hidden></span>
+          <span id="relocationLive" hidden></span>
         </div>
         <section id="parallelLive" aria-label="Kovanların eş zamanlı görevleri" hidden>
           <div class="parallelHead">
             <strong>Bağımsız kovan dalgaları</strong>
             <span id="parallelNow"></span>
-            <span id="parallelCapacity" title="Yüklemede, ek şarjda, gidişte veya dönüşte görev için ayrılan taşıyıcılar"></span>
+            <span id="parallelCapacity" title="Yüklemede, ek şarjda, gidişte, dönüşte veya yer değiştirmede ayrılan taşıyıcılar"></span>
             <span id="dynamicLive" hidden></span>
           </div>
           <div id="parallelTrack" role="group" aria-label="Kovanların anlık görev aşamaları">
@@ -406,6 +409,10 @@
           <div id="balanceOption" hidden>
             <label><input type="checkbox" id="chargeBalance" aria-describedby="balanceHint">Dinamik şarj yükü</label>
             <p id="balanceHint">Kovanların şarj noktası yükleri ve beklenen dönüşleri karşılaştırılır. Mevcut planı iyileştiren güvenli seçenekler değerlendirilir; şarj noktası sayısı değişmez.</p>
+          </div>
+          <div id="relocationOption" hidden>
+            <label><input type="checkbox" id="relocation" aria-describedby="relocationHint">Kovanlar arası yer değiştirme</label>
+            <p id="relocationHint">Tüm teslimatlar tamamlandıktan sonra uygun boş taşıyıcılar, şarj yükünü hafifletmek için kapsülsüz olarak başka kovana geçebilir. Her uçuş simülasyonun güvenlik, pil ve kapasite sınırlarına tabidir.</p>
           </div>
           <div id="priorityOption" hidden>
             <label><input type="checkbox" id="emergency" aria-describedby="priorityHint">Acil yardım önceliği</label>
@@ -640,6 +647,19 @@
             <p id="balanceActual"></p>
             <p>Karar başına tahmin edilen farklar birbirini örtebilir. Bunlar gerçekleşmiş operasyon süresi veya enerji tasarrufu değildir.</p>
           </section>
+          <section id="relocationReport" aria-labelledby="relocationTitle" hidden>
+            <h3 id="relocationTitle">Kovanlar arası yer değiştirme</h3>
+            <p>Yer değiştirme, tüm teslimatlar tamamlandıktan sonra boş taşıyıcının başka bir kovana fiziksel uçuşudur; teslimat veya kapsül devri değildir.</p>
+            <dl>
+              <div><dt>Başlatılan / incelenen</dt><dd id="relocationCount"></dd></div>
+              <div><dt>Varan / uçuşta</dt><dd id="relocationArrivals"></dd></div>
+              <div><dt>Reddedilen / başarısız</dt><dd id="relocationRejected"></dd></div>
+            </dl>
+            <p id="relocationCost"></p>
+            <p id="relocationForecast"></p>
+            <p id="relocationLast"></p>
+            <p>Hazırlık süresi farkı bir karar tahminidir; gerçekleşen süre veya enerji tasarrufu değildir. Gerçek fiziksel uçuş maliyeti ayrı ölçülür.</p>
+          </section>
           <section id="energyReport" aria-labelledby="energyTitle" hidden>
             <h3 id="energyTitle">Göreve göre şarj</h3>
             <p id="energySummary"></p>
@@ -861,6 +881,7 @@
           <option id="fleetPlanFilter" value="fleetplan" hidden>Öngörülü filo planı</option>
           <option id="objectiveFilter" value="objective" hidden>Çok hedefli optimizasyon</option>
           <option id="balanceFilter" value="chargebalance" hidden>Dinamik şarj yükü</option>
+          <option id="relocationFilter" value="relocation" hidden>Kovanlar arası yer değiştirme</option>
           <option id="predictiveFilter" value="predictive" hidden>Öngörülü şarj</option>
           <option id="dynamicFilter" value="dynamic" hidden>Dinamik kapasite</option>
           <option id="parallelFilter" value="parallel" hidden>Kovan dalgaları</option>
@@ -917,6 +938,9 @@
     <article>
       <h2 id="guideTitle">Kovan modeli nasıl çalışıyor?</h2>
       <p>HiveWing taşıyıcıları HivePod kapsüllerini yardım bölgelerine götürür. Bir kapsül ancak iniş süresi dolduğunda teslim edilmiş sayılır. Harita ve talepler kurgusaldır.</p>
+      <h3>Kovanlar arası yer değiştirme</h3>
+      <p><b>Arıza deneyi → Kovanlar arası yer değiştirme → Başlat</b> ile son teslimattan sonra uygun kapsülsüz taşıyıcıların kovanlar arasındaki uçuşlarını izle. Standart planda <b>Dinamik şarj yükü</b> etkinse yeni seçeneği ayrıca açabilirsin.</p>
+      <p><b>Görevler → Kovanlar arası yer değiştirme</b> bölümünde başlatılan ve fiziksel olarak tamamlanan transferler ile pil maliyetini incele. Güvenli ve faydalı aday yoksa transfer yapılmayabilir. Hazırlık farkı yalnızca tahmindir.</p>
       <h3>Dinamik şarj yükü</h3>
       <p><b>Arıza deneyi → Dinamik şarj yükü → Başlat</b> ile kovanların şarj yoğunluğunu ve alternatif planları izle. Standart planda <b>Çok hedefli optimizasyon</b> seçeneğini açarak denemeyi etkinleştir.</p>
       <p><b>Görevler → Dinamik şarj yükü</b> bölümünde şarj noktası kullanımını, kuyrukları ve şarj işi miktarını karşılaştır. Gelecek dönüşlerle ilgili tahminler gerçek ölçümlerden ayrı gösterilir. Güvenli uçuş ve enerji rezervi denetimleri sürer.</p>

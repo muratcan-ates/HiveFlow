@@ -8,6 +8,7 @@
   const hubs = node ? require('./hubs.js') : globalThis.HiveHubs;
   const traffic = node ? require('./traffic.js') : globalThis.HiveTraffic;
   const dispatch = node ? require('./dispatch.js') : globalThis.HiveDispatch;
+  const relocation = node ? require('./relocation.js') : globalThis.HiveRelocation;
   const {allowance,remaining} = node ? require('./radio-energy.js') : globalThis.HiveRadioEnergy;
   const LOAD_TIME = 2;
   const RETURN_TIME = 22;
@@ -85,13 +86,15 @@
       incoming:[0,0,0],outgoing:[0,0,0],lastMove:null };
     if (s.predictiveCharging) s.operation.earlyReturn={batches:0,robots:0,rejected:0};
     if (s.chargeBalance) s.operation.balanceReturn={evaluated:0,accepted:0,guardRejected:0,energySaved:0,readySaved:0,tailSaved:0,arrivalSaved:0,last:null};
+    if (s.relocation) s.operation.relocation={evaluated:0,accepted:0,arrived:0,failed:0,rejected:0,
+      energy:0,seconds:0,readySaved:0,active:0,peak:0,last:null};
     if (s.multiObjective) s.operation.multiReturn={evaluated:0,accepted:0,guardRejected:0,energySaved:0,readySaved:0,tailSaved:0,arrivalSaved:0,last:null};
   }
 
   const parallelActive = s => !!s.operation.parallel?.cohorts.size;
   function capacity(s) {
     if (!s.operation.parallel) return 0;
-    let used=0;
+    let used=s.operation.relocation?.active ?? 0;
     for (const c of s.operation.parallel.cohorts.values()) used+=c.members.length;
     return Math.max(0,s.discovery.waveSize-used);
   }
@@ -102,7 +105,7 @@
     const p=s.operation.parallel;
     return !!p && s.hubs[id-1].online && capacity(s)>0 &&
       ![...p.cohorts.values()].some(c=>c.hubId===id) &&
-      !s.drones.some(d=>d.cohort==null && (
+      !s.drones.some(d=>d.cohort==null && !d.relocating && (
         ['flight','drop','returning','loading','scouting'].includes(d.state) ||
         d.role==='carrier' && d.state==='done' && d.target ||
         d.preflight || d.scoutTopup && d.state!=='parked' || d.rescueTopup && d.state!=='parked'));
@@ -154,6 +157,8 @@
   }
 
   function remove(s,id) {
+    const d=s.drones[id-1];
+    if (d.relocating) finishRelocation(s,d,false);
     if (s.parallel) releaseSeat(s,s.drones[id-1]);
     if (s.energy) {
       s.energy.cancel(id);
@@ -171,6 +176,85 @@
       if (i !== -1) ids.splice(i,1);
     }
     fill(s);
+  }
+
+  function finishRelocation(s,d,arrived) {
+    const r=s.operation.relocation,m=d.relocating;
+    const seconds=s.time-m.started;
+    r.active--;
+    r[arrived?'arrived':'failed']++;
+    r.seconds+=seconds;
+    log(s,arrived?'relocateArrive':'relocateFailed',d,{sourceHubId:m.sourceHubId,
+      destHubId:d.hubId,seconds,energy:m.energy,readySaved:m.readySaved});
+    r.last=s.events.at(-1);
+    delete d.relocating;
+  }
+
+  // An ordinary waiting carrier may free its old queue slot by actually
+  // flying to a different hive. No pod, mission, or delivery is assigned.
+  // Validation is intentionally repeated against the live ledgers after
+  // planning; no source queue or pad changes on a rejected proposal.
+  function reposition(s) {
+    const op=s.operation,r=op.relocation;
+    if (!r || s.finished || Math.round(s.time*30)%30 || !s.discovery ||
+        s.stats.delivered!==op.target || s.tasks.length!==op.target ||
+        op.parallel.cohorts.size || s.tasks.some(t=>t.status!=='delivered') ||
+        s.mesh?.split || s.net.blackout || !s.hubs.every(h=>h.online) ||
+        !capacity(s) || r.active>=Math.max(1,Math.min(4,Math.floor(s.discovery.waveSize/12))) ||
+        s.net.pending || s.net.reservations.size || s.net.requests.size ||
+        s.drones.some(d=>d.queue.length || d.preflight || d.rescueTopup || d.scoutTopup ||
+          d.role==='carrier' && !d.relocating && d.cohort==null &&
+          (['flight','drop','returning','loading','scouting'].includes(d.state) ||
+            d.state==='done' && d.target))) return;
+    // Avoid borrowing a carrier seat while unserved medical work is known.
+    if (s.priority?.waiting) return;
+    const result=relocation.plan(s);
+    r.evaluated+=result.evaluated;
+    const equal=(a,b)=>!!a && !!b && a.x===b.x && a.y===b.y;
+    function reject() { r.rejected++; }
+    for (const route of result.routes.slice(0,1)) {
+      const d=s.drones[route.robotId-1],from=s.hubs[route.fromHubId-1],to=s.hubs[route.hubId-1];
+      if (!d || !from?.online || !to?.online || from===to || d.hubId!==from.id ||
+          d.state!=='waiting' || d.role!=='carrier' || d.cohort!=null || d.taskId!=null ||
+          d.target || d.queue.length || d.preflight || d.scoutTopup || d.rescueTopup ||
+          d.diversionHome || d.relocating || d.relocationCount || !equal(d,d.home) || d.z>1e-9 ||
+          !from.queue.includes(d.id) || from.docks.includes(d.id) ||
+          !to.pads.some(p=>equal(p,route.home)) ||
+          s.drones.some(k=>k.state!=='failed' && [k.home,k.diversionHome,k.relocating?.origin]
+            .some(p=>equal(p,route.home)))) { reject(); continue; }
+      const proposal=traffic.checkRelocation(s,route),flight=proposal.flight;
+      if (!flight || d.battery-flight.cost<s.net.reserve+1-1e-8) { reject(); continue; }
+      const seconds=flight.arrival/30-s.time;
+      // The forecast already covers a two-second ground hold and the
+      // conservative route allowance. A larger exact reservation would
+      // change the destination workload that the proposal proved safe.
+      if (seconds>route.seconds+2+1e-9 || flight.cost>route.allowance+1e-9) {
+        reject(); continue;
+      }
+      const penalty=Math.max(0,seconds-route.seconds)+Math.max(0,flight.cost-route.cost)/op.rate;
+      const saved=route.readySaved-penalty;
+      if (!Number.isFinite(saved) || saved<=0) { reject(); continue; }
+      // The source pad remains claimed until arrival, even if departure is
+      // staged. Another diversion may not promise that still-occupied pad.
+      from.queue.splice(from.queue.indexOf(d.id),1);
+      d.relocating={sourceHubId:from.id,destHubId:to.id,origin:point(d),
+        started:s.time,readySaved:saved,energy:0};
+      d.relocationCount=(d.relocationCount ?? 0)+1;
+      Object.assign(d,{home:route.home,hubId:to.id,state:'returning',leg:null,
+        target:null,slot:null,vx:0,vy:0,returnFrom:point(d),chargePort:null});
+      traffic.commitRelocation(s,proposal);
+      s.energy.book([d]);
+      op.returnAt=s.time;
+      r.active++;
+      r.peak=Math.max(r.peak,r.active);
+      r.accepted++;
+      r.readySaved+=saved;
+      op.parallel.reservedPeak=Math.max(op.parallel.reservedPeak,s.discovery.waveSize-capacity(s));
+      log(s,'relocateStart',d,{sourceHubId:from.id,destHubId:to.id,
+        seconds,energy:flight.cost,readySaved:saved});
+      r.last=s.events.at(-1);
+      fill(s);
+    }
   }
 
   function assignHub(s,d,task) {
@@ -193,6 +277,7 @@
       if (open(s.hubs[d.hubId-1]) || d.state==='returning' || d.state==='drop' ||
           (d.state==='flight' && !d.pendingDeparture) || (d.state==='done' && d.target) ||
           d.role==='scout') needed++;
+      if (d.relocating && open(s.hubs[d.relocating.sourceHubId-1])) needed++;
     }
     return needed<=capacity;
   }
@@ -603,6 +688,7 @@
         const previousHubId = d.hubId;
         d.hubId = hubId;
         d.home = home;
+        if (d.relocating) d.relocating.destHubId=hubId;
         if (hubId !== previousHubId) {
           if (s.energy) s.energy.moved++;
           const diverted = !s.hubs[previousHubId-1].online || reroute;
@@ -708,8 +794,11 @@
         if (d.z>1e-9 || network.travelCost(d,d.home) > 1e-10) { flying = true; continue; }
         d.vx = d.vy = 0;
         d.target = d.slot = d.returnFrom = null;
-        op.returns++;
-        log(s,'home',d);
+        if (d.relocating) finishRelocation(s,d,true);
+        else {
+          op.returns++;
+          log(s,'home',d);
+        }
         if (s.energy && d.battery>=d.chargeGoal-1e-9) {
           s.energy.cancel(d.id);
           d.state='done';
@@ -733,6 +822,7 @@
         .reduce((t,c)=>t==null ? c.loadingUntil : Math.min(t,c.loadingUntil),null);
     } else if (op.loadingUntil !== null && s.time+1e-9 >= op.loadingUntil &&
         (!s.energy || !s.drones.some(d=>d.preflight))) takeOff(s,frames);
+    reposition(s);
     s.energy?.balance?.sample();
   }
 

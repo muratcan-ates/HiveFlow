@@ -184,6 +184,7 @@
     const byId = new Map(s.drones.map(d => [d.id,d]));
     const occupied = new Set();
     for (const d of s.drones) {
+      if (d.state!=='failed' && d.relocating?.origin) occupied.add(key(d.relocating.origin));
       if (!moving.has(d.id) && d.state !== 'failed' && d.hubId != null && d.home) {
         occupied.add(key(d.home));
         if (s.parallel && d.diversionHome) occupied.add(key(d.diversionHome));
@@ -399,6 +400,7 @@
     // and diversion promises are unavailable even if a robot is airborne.
     const occupied=new Set();
     for (const d of s.drones) {
+      if (d.state!=='failed' && d.relocating?.origin) occupied.add(key(d.relocating.origin));
       if (moving.has(d.id) || d.state==='failed') continue;
       if (d.home) occupied.add(key(d.home));
       if (d.diversionHome) occupied.add(key(d.diversionHome));
@@ -583,6 +585,7 @@
     if (moving.size!==robots.length) return fallback;
     const occupied=new Set();
     for (const d of s.drones) {
+      if (d.state!=='failed' && d.relocating?.origin) occupied.add(key(d.relocating.origin));
       if (moving.has(d.id) || d.state==='failed') continue;
       if (d.home) occupied.add(key(d.home));
       if (d.diversionHome) occupied.add(key(d.diversionHome));

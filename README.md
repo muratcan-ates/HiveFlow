@@ -6,6 +6,22 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında hem tek düzlemde hem üç irtifa katmanında uçuşları gösteriyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 2.5 · Kovanlar arası fiziksel yer değiştirme
+
+Bütün hedef kapsüller teslim edilip normal görev dönüşleri tamamlandıktan sonra şarj kuyruğundaki uygun taşıyıcı, daha az yüklü kovana gerçek simülasyon uçuşuyla geçebilir. Boş fiziksel park, pil rezervi, üç şarj projeksiyonu ve ortak hava sahası denetlenir; kapsülsüz uçuşlar görev veya teslimat sayılmaz. Erken transfer varyantı son teslimi geciktirdiği için reddedildi.
+
+| Robot / kapsül · koşul | 2.4 hazır (sn) | 2.5 hazır (sn) | Transfer | Tüketim değişimi |
+|---|---:|---:|---:|---:|
+| 500/100 · kesinti | 208,83 | 151,53 | 27 | +%4,26 |
+| 1.000/100 · kesinti | 354,57 | 230,93 | 75 | +%13,16 |
+| 500/1.000 · kesinti | 565,40 | 565,40 | 0 | %0 |
+| 1.000/1.000 · %50 kayıp | 613,00 | 613,00 | 0 | %0 |
+| 1.000/1.000 · kesinti | 615,20 | 615,20 | 0 | %0 |
+
+Sekiz nihai koşuda 3.500/3.500 kapsül, 102/102 transfer; son sağlık, teslim ve normal dönüş aynı kaldı. Kısa talepte hazır bitiş %27,44 ve %34,87 iyileşti; uçuşlar ek enerji harcadı. Standart 1.000/1.000 senaryosunda 600 sn hedefi hâlâ açık. 380/380 test geçti. Yeni mod varsayılan kapalıdır.
+
+**Arıza deneyi → Kovanlar arası yer değiştirme → Başlat.** 1.000 robot ve 100 kapsülle gözlemle. `npm run relocation` veya `node scripts/relocation-sweep.js 1000 both 42 disrupted 100` ile tekrar et. [Algoritma, reddedilen prototip ve deneyler](docs/kovanlar-arasi-yer-degistirme.md)
+
 ## 2.4 · Dinamik şarj yükü dengeleme
 
 Kovan başına gerçek port meşguliyeti, bekleyen şarj işi ve bilinen dönüşlerle öngörülen hazır olma süresi ayrı izlenir. Son görev ve son dönüşlerde nominal/stres tahminleri güvenli alternatifleri karşılaştırır. Beş alternatif sabit port dağılımı denendi; sağlık teslimleri veya hazır bitiş kötüleştiği için fiziksel dağılım korunur.

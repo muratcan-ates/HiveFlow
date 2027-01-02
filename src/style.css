@@ -1199,3 +1199,18 @@ button:disabled,select:disabled{cursor:default}
   #ledger #balanceReport dt{font-size:12px}
   #ledger #balanceReport dd{font-size:14px}
 }
+
+#relocationOption{margin:3px 0 8px;padding-left:55px}
+#relocationOption label{display:flex;align-items:center;gap:8px;min-height:31px;cursor:pointer}
+#relocation{margin:0;width:17px;height:17px;accent-color:var(--mint);flex:none}
+#relocationHint{margin-left:25px;color:#b9cee9;font-size:12px;line-height:1.45}
+#relocationLive{color:#a4ead9;font-variant-numeric:tabular-nums}
+#relocationReport p{overflow-wrap:anywhere}
+#relocationForecast,#relocationLast{color:#cfe0fa}
+#relocationCost{color:#a4ead9;font-weight:600}
+@media(max-width:470px){
+  #relocationOption{padding-left:30px}
+  #ledger #relocationReport dl>div{padding-inline:5px}
+  #ledger #relocationReport dt{font-size:12px}
+  #ledger #relocationReport dd{font-size:14px}
+}

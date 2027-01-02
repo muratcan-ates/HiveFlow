@@ -284,6 +284,23 @@
     return typeof result==='string' ? result : null;
   }
 
+  // A speculative empty relocation must not consume any existing flight's
+  // slot or publish any radio message. Reserve its precise timed route on
+  // copies, then commit only after the charging ledger accepts the cost.
+  function checkRelocation(s,route) {
+    const d=s.drones[route.robotId-1];
+    const drones=s.drones.map(k=>k===d ? {...d,state:'returning',
+      hubId:route.hubId,home:route.home,leg:null,itinerary:null,listenUntil:null} : k);
+    const items=plan({...s,drones},blocksFor(s.airspace,s.airspace.closed),false);
+    if (typeof items==='string') return {reason:items};
+    if (items.length!==1 || items[0].d.id!==d.id) return {reason:'pendingTraffic'};
+    return {items,flight:items[0].plan};
+  }
+
+  function commitRelocation(s,proposal) {
+    commit(s,proposal.items.map(item=>({...item,d:s.drones[item.d.id-1]})),false);
+  }
+
   function commit(s,items,change) {
     if (s.peers) peers.commit(s,items,log);
     for (const {d,plan,chosen:{path,detour}} of items) {
@@ -460,7 +477,8 @@
     prepare(s);
   }
 
-  const api = { attach, prepare, forget, move, valid, checkReturn, quote, recoveryCost, recordAltitude };
+  const api = { attach, prepare, forget, move, valid, checkReturn, checkRelocation,
+    commitRelocation, quote, recoveryCost, recordAltitude };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else globalThis.HiveTraffic = api;
 })();

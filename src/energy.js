@@ -319,7 +319,14 @@
     function book(group) {
       for (const d of group) cancel(d.id);
       const ledgers=s.hubs.map(h=>calendar(h));
-      const arrivals=group.map(d=>({d,flight:quote(s,d,d.home)}))
+      const arrivals=group.map(d=>{
+        const p=d.relocating && d.itinerary;
+        // A committed empty transfer already owns a timed itinerary. Its
+        // appointment includes the real staging delay and chosen layer.
+        return {d,flight:p?.goal===d.home && p.phase==='returning' ?
+          {arrival:p.arrival,seconds:Math.max(0,p.arrival/30-s.time),
+            cost:remaining(p,Math.round(s.time*30))} : quote(s,d,d.home)};
+      })
         .sort((a,b)=>a.flight.arrival-b.flight.arrival || a.d.id-b.d.id);
       for (const {d,flight} of arrivals) {
         const free=ledgers[d.hubId-1], i=earliest(free);
