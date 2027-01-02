@@ -128,7 +128,31 @@
     } while (changed);
   }
 
-  function allocate(s,robots) {
+  // The optional workload plan checks a nearer free pad for each carrier,
+  // instead of using the same cohort-centre pad order at all three hives.
+  // Prefer an earlier charging appointment and a site with few ready
+  // carriers. The energy guard and physical pad ledger remain mandatory.
+  function workloadOption(s,d,site,target) {
+    const candidates=site.pads.map((p,i)=>({i,distance:distance(d,p)}))
+      .sort((a,b)=>a.distance-b.distance || a.i-b.i);
+    const chosen=candidates.find(({i})=>reachable(s,d,site.pads[i]));
+    if (!chosen) return null;
+    const {i:index}=chosen,pad=site.pads[index];
+    const flight=quote(s,d,pad);
+    if (!Number.isFinite(flight.cost)) return null;
+    const next=Math.min(...site.free);
+    const goal=s.energy.goal(pad);
+    const ready=Math.max(flight.seconds,next)+Math.max(0,goal-d.battery+flight.cost)/s.operation.rate;
+    const shortage=Math.max(0,1-site.readyCount/Math.max(1,target));
+    const score=ready+0.30*flight.cost-2*shortage;
+    return {site,index,ready,score,port:site.free.indexOf(next)};
+  }
+
+  const readyPool=(s,hubId,moving)=>s.drones.filter(d=>d.hubId===hubId && d.role==='carrier' &&
+    d.state==='done' && !d.target && !d.queue.length && d.cohort==null &&
+    d.hops!=null && !s.net.reservations.has(d.id) && !moving.has(d.id)).length;
+
+  function allocate(s,robots,workload=false) {
     if (!robots.length) return [];
     const moving = new Set(robots.map(d => d.id));
     if (moving.size !== robots.length) throw new RangeError('Duplicate returning robot');
@@ -144,10 +168,17 @@
       hub, free:s.energy ? s.energy.calendar(hub,moving) : calendar(hub,byId,s.operation.rate),
       pads:hub.pads.filter(p => !occupied.has(key(p))),
     }));
+    let target;
+    if (workload) {
+      target=Math.ceil(s.discovery.waveSize/Math.max(1,sites.length));
+      for (const site of sites) {
+        site.readyCount=readyPool(s,site.hub.id,moving);
+      }
+    }
     const routes = [];
     const priority = robots.slice().sort((a,b) => a.battery-b.battery || a.id-b.id);
     for (const robot of priority) {
-      const best = sites.map(site => option(s,robot,site)).filter(Boolean)
+      const best = sites.map(site => workload ? workloadOption(s,robot,site,target) : option(s,robot,site)).filter(Boolean)
         .sort((a,b) => a.score-b.score || a.site.hub.id-b.site.hub.id)[0];
       if (!best) {
         if (!repair(s,priority,sites,routes)) return null;
@@ -155,6 +186,7 @@
       }
       const { site, index, port, ready } = best;
       site.free[port] = ready;
+      if (workload) site.readyCount++;
       const [pad] = site.pads.splice(index,1);
       routes.push({ robot, pad, hubId:site.hub.id });
     }
@@ -200,7 +232,59 @@
     return near && estimate(s,near) < estimate(s,first) ? near : first;
   }
 
-  const api = { create, duration, plan, PAD_PITCH };
+  // Forecast each actual return separately and simulate the same
+  // appointment rule that will be used when the routes are committed.
+  // Compare complete plans after collision-avoidance pad exchanges; a
+  // speculative plan can never reserve a slot or mutate the live ledger.
+  function workloadEstimate(s,routes) {
+    const moving=new Set(routes.map(r=>r.robotId));
+    const free=s.hubs.map(h=>s.energy.calendar(h,moving));
+    const arrivals=routes.map(r=>{
+      const d=s.drones[r.robotId-1],flight=quote(s,d,r.home);
+      return {d,hubId:r.hubId,home:r.home,...flight};
+    }).sort((a,b)=>a.arrival-b.arrival || a.d.id-b.d.id);
+    let energy=0,ready=0,latest=0;
+    for (const a of arrivals) {
+      const clock=free[a.hubId-1],i=clock.indexOf(Math.min(...clock));
+      const work=Math.max(0,s.energy.goal(a.home)-a.d.battery+a.cost)/s.operation.rate;
+      const done=work ? (clock[i]=Math.max(a.seconds,clock[i])+work) : a.seconds;
+      energy+=a.cost;
+      ready+=done;
+      latest=Math.max(latest,done);
+    }
+    return {energy,ready,latest};
+  }
+
+  function workloadPlan(s,robots) {
+    const old=plan(s,robots);
+    const fallback={routes:old,evaluated:false,accepted:false,energySaved:0,readySaved:0};
+    if (!old) return fallback;
+    const moving=new Set(robots.map(d=>d.id));
+    const online=s.hubs.filter(h=>h.online);
+    const target=Math.ceil(s.discovery.waveSize/Math.max(1,online.length));
+    const ready=online.map(h=>({hubId:h.id,count:readyPool(s,h.id,moving)}));
+    // There is no need to relocate extra carriers when every live hive can
+    // already fill a normal cohort from its reachable idle pool.
+    if (ready.every(h=>h.count>=target)) return fallback;
+    const alternative=allocate({...s,energySafety:true},robots,true);
+    fallback.evaluated=true;
+    if (!alternative) return fallback;
+    const a=workloadEstimate(s,old),b=workloadEstimate(s,alternative);
+    const energySaved=a.energy-b.energy,readySaved=a.ready-b.ready;
+    // A local energy improvement alone cannot justify changing the next
+    // cohort's population. The tentative plan must reduce the shortage of
+    // carriers once these aircraft arrive and charge, in addition to being
+    // non-dominated on the immediate energy and readiness forecast.
+    const shortage=routes=>ready.reduce((n,h)=>n+Math.max(0,target-h.count-
+      routes.filter(r=>r.hubId===h.hubId).length),0);
+    if (shortage(alternative)<shortage(old) && energySaved>=-1e-8 && readySaved>=-1e-8 &&
+        b.latest<=a.latest+1e-8 && (energySaved>1e-8 || readySaved>1e-8)) {
+      return {routes:alternative,evaluated:true,accepted:true,energySaved:Math.max(0,energySaved),readySaved:Math.max(0,readySaved)};
+    }
+    return fallback;
+  }
+
+  const api = { create, duration, plan, workloadPlan, PAD_PITCH };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else globalThis.HiveHubs = api;
 })();

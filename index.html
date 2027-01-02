@@ -63,7 +63,7 @@
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v1.8.0</span>
+      <span class="version">v2.0.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -81,6 +81,7 @@
           <label for="drill"><svg aria-hidden="true"><use href="#i-transfer"/></svg>Arıza deneyi</label>
           <div class="select"><select id="drill" aria-describedby="drillHint" autocomplete="off">
             <option value="none">Standart plan</option>
+            <option value="dynamic">Dinamik kapasite</option>
             <option value="parallel">Eş zamanlı kovanlar</option>
             <option value="energy">Göreve göre şarj</option>
             <option value="election">Lider seçimi</option>
@@ -218,6 +219,7 @@
             <strong>Bağımsız kovan dalgaları</strong>
             <span id="parallelNow"></span>
             <span id="parallelCapacity" title="Yüklemede, ek şarjda, gidişte veya dönüşte görev için ayrılan taşıyıcılar"></span>
+            <span id="dynamicLive" hidden></span>
           </div>
           <div id="parallelTrack" role="group" aria-label="Kovanların anlık görev aşamaları">
             <div id="parallelK1" class="parallelHive"><b>K1</b><span id="parallelState1"></span><small id="parallelDetail1"></small></div>
@@ -377,6 +379,10 @@
             <label><input type="checkbox" id="parallel" aria-describedby="parallelHint">Eş zamanlı kovanlar</label>
             <p id="parallelHint">Her kovan kendi dalgasını hazırlar ve diğer dalgaların dönüşünü beklemeden kalkabilir. Ortak hava sahası denetimi sürer.</p>
           </div>
+          <div id="dynamicCapacityOption" hidden>
+            <label><input type="checkbox" id="dynamicCapacity" aria-describedby="dynamicCapacityHint">Dinamik kapasite paylaşımı</label>
+            <p id="dynamicCapacityHint">İlk dalga turu ve ağ bölünmesinde taban pay kullanılır. Diğer dalgalarda bekleyen görevler, hazır taşıyıcılar ve pil durumuna göre pay değişebilir.</p>
+          </div>
           <div id="priorityOption" hidden>
             <label><input type="checkbox" id="emergency" aria-describedby="priorityHint">Acil yardım önceliği</label>
             <p id="priorityHint">Sağlık malzemesine öncelik verilir. Uzun süre bekleyen su ve gıda talepleri de sıra alır.</p>
@@ -525,6 +531,22 @@
             </table>
             <p>Yerel dalgaların başlangıç ve bitişleri farklıdır. Hava sahası ve taşıyıcı sınırı bütün kovanlar için ortaktır.</p>
             <p id="parallelSelected" hidden></p>
+          </section>
+          <section id="dynamicReport" aria-labelledby="dynamicTitle" hidden>
+            <h3 id="dynamicTitle">Dinamik kovan kapasitesi</h3>
+            <p id="dynamicSummary"></p>
+            <dl>
+              <div><dt>Kapasite kararı</dt><dd id="dynamicDecisions"></dd></div>
+              <div><dt>Taban pay üstü ayrılan</dt><dd id="dynamicBorrowed"></dd></div>
+              <div><dt>Uyarlı dönüş yönlendirmesi</dt><dd id="dynamicMoves"></dd></div>
+            </dl>
+            <p id="dynamicLast"></p>
+            <p id="dynamicWorkload"></p>
+            <table aria-labelledby="dynamicTitle">
+              <thead><tr><th scope="col">Kovan</th><th scope="col">Toplam ayrılan</th><th scope="col">En büyük dalga</th><th scope="col">Gelen</th><th scope="col">Giden</th></tr></thead>
+              <tbody id="dynamicRows"></tbody>
+            </table>
+            <p>Toplam ayrılan, tüm dalgalardan birikimli taşıyıcı sayısıdır. Aynı robot birden fazla dalgada sayılabilir. Taban pay, açık kovanların eşit kapasite paylaşımına dayanır. Gelen ve giden, bağlı kovanlar arasında normal görev dönüşünde farklı kovana yönlendirilen robotları sayar. Fiziksel varış sayısı değildir.</p>
           </section>
           <section id="energyReport" aria-labelledby="energyTitle" hidden>
             <h3 id="energyTitle">Göreve göre şarj</h3>
@@ -744,6 +766,7 @@
         <div class="select"><select id="eventGroup">
           <option value="mission">Keşif ve görev</option>
           <option value="rescue">Devir ve roller</option>
+          <option id="dynamicFilter" value="dynamic" hidden>Dinamik kapasite</option>
           <option id="parallelFilter" value="parallel" hidden>Kovan dalgaları</option>
           <option id="energyFilter" value="energy" hidden>Şarj planı</option>
           <option id="priorityFilter" value="priority" hidden>Acil yardım</option>
@@ -798,6 +821,9 @@
     <article>
       <h2 id="guideTitle">Kovan modeli nasıl çalışıyor?</h2>
       <p>HiveWing taşıyıcıları HivePod kapsüllerini yardım bölgelerine götürür. Bir kapsül ancak iniş süresi dolduğunda teslim edilmiş sayılır. Harita ve talepler kurgusaldır.</p>
+      <h3>Dinamik kapasite</h3>
+      <p><b>Arıza deneyi → Dinamik kapasite → Başlat</b> ile kovanların ortak taşıyıcı alanını ihtiyaca göre nasıl paylaştığını izle. Standart planda eş zamanlı kovanları açtığında <b>Dinamik kapasite paylaşımı</b> seçeneği görünür.</p>
+      <p><b>Görevler → Dinamik kovan kapasitesi</b> bölümünde kapasite kararlarını, taban pay üzerindeki ayırmaları, uyarlı dönüş planlarını ve en büyük kovan dalgalarını gör. İlk dalga turunda ve ağ bölünmesinde taban pay kullanılır. Bağlantı açıkken, bir kovan normal bir dalga için yeterli hazır taşıyıcı bulamazsa alternatif dönüş planları değerlendirilir. Tahmini hazır olma süresi ve pil maliyeti kötüleşmeyen, taşıyıcı açığını azaltan plan seçilir. Ortak taşıyıcı sınırı ve güvenli uçuş denetimi değişmez.</p>
       <h3>Eş zamanlı kovanlar</h3>
       <p><b>Arıza deneyi → Eş zamanlı kovanlar → Başlat</b> ile üç kovanın görev aşamalarını haritanın altında karşılaştır. Bir kovan kendi dalgasını hazırlarken diğerinin taşıyıcıları teslimata veya dönüşe devam edebilir.</p>
       <p>Standart planda üç kovan, etkin hava sahası, çok katmanlı irtifa ve <b>Şarj kuralı → Göreve göre</b> ayarlarından sonra <b>Eş zamanlı kovanlar</b> seçeneğini aç. <b>Görevler → Bağımsız kovan operasyonları</b> bölümünden en yüksek eş zamanlı dalga sayısını ve ortak taşıyıcı kapasitesini izle. Uçuşların çakışma ve pil denetimleri ortak kalır.</p>

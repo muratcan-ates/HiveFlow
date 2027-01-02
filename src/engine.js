@@ -500,19 +500,19 @@
     const splitDrill = drill==='regroup' || drill==='economy' || leaderDrill;
     const peerDrill = splitDrill || drill==='neighbors' || drill==='silence';
     const layeredDrill = drill === 'altitude' || peerDrill;
-    if (!layeredDrill && !['none','energy','parallel','handover','scout','hub','partition','weather'].includes(drill)) throw new RangeError('Unknown drill');
+    if (!layeredDrill && !['none','energy','parallel','dynamic','handover','scout','hub','partition','weather'].includes(drill)) throw new RangeError('Unknown drill');
     const { count = 36, scenario = 'balanced', adaptive, mode:requestedMode,
       densityOverride = null, autoFail = true, autoOutage = true,
       coordination = 'central', peerRange = 120,
       dispatch:dispatchMode = 'fixed', elections = false,
-      chargingPolicy = 'full', emergency = false, parallel = false,
+      chargingPolicy = 'full', emergency = false, parallel = false, dynamicCapacity = false,
       subswarm = false, channel = 'instant', radioPower = channel==='adaptive', delayMs = 300, loss = 20, seed = 42,
       policy = 'dance', environment = 'off', altitude = 'off', autoSurge = true, target = 100, ports = 12, hiveMode = 'single',
-      power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : (drill==='energy' || drill==='parallel') ? {
+      power = scenario === 'recharge' ? 'limited' : 'mixed' } = drill === 'none' ? options : (drill==='energy' || drill==='parallel' || drill==='dynamic') ? {
         scenario:'continuous',environment:'wind',altitude:'layers',coordination:'local',
         channel:'adaptive',subswarm:true,elections:true,seed:4,ports:3,hiveMode:'smart',
         dispatch:'adaptive',chargingPolicy:'mission',emergency:true,policy:'fairDance',autoFail:false,
-        parallel:drill==='parallel',
+        parallel:drill==='parallel'||drill==='dynamic',dynamicCapacity:drill==='dynamic',
       } : layeredDrill || ['hub','partition','weather'].includes(drill) ? {
         environment:layeredDrill || drill === 'weather' ? 'wind' : 'off',
         altitude:layeredDrill ? 'layers' : 'off',
@@ -545,6 +545,9 @@
     }
     if (typeof parallel!=='boolean' || (parallel && chargingPolicy!=='mission')) {
       throw new RangeError('Independent hive departures require mission charging');
+    }
+    if (typeof dynamicCapacity!=='boolean' || (dynamicCapacity && !parallel)) {
+      throw new RangeError('Dynamic hive capacity requires independent hive departures');
     }
     if (!['fixed','adaptive'].includes(dispatchMode) || (dispatchMode==='adaptive' &&
         (scenario!=='continuous' || hiveMode==='single' || !['layers','adaptive'].includes(altitude)))) {
@@ -621,7 +624,7 @@
     const moves = drones.map(() => ({ x:0, y:0, dx:0, dy:0, brake:0, risk:0, avoiding:false, heldBy:null }));
     let ticks = 0, remainder = 0, survey;
     const s = {
-      time: 0, drones, zones, stats, scenario, drill, hiveMode, mode, dispatchMode, chargingPolicy, emergency, parallel, adaptive: mode !== 'off', densityOverride,
+      time: 0, drones, zones, stats, scenario, drill, hiveMode, mode, dispatchMode, chargingPolicy, emergency, parallel, dynamicCapacity, adaptive: mode !== 'off', densityOverride,
       hive: { ...HIVE },
       disruption: scenario === 'braking' ? { id: front.id, start: 9, end: 11.5 } : null,
       corridor: scenario === 'corridor' ? { ...GATE } : null, finished: false,

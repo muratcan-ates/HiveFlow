@@ -96,6 +96,7 @@
         options.chargingPolicy = $('chargingPolicy').value;
         options.emergency = options.chargingPolicy === 'mission' && $('emergency').checked;
         options.parallel = options.chargingPolicy === 'mission' && $('parallel').checked;
+        options.dynamicCapacity = options.parallel && $('dynamicCapacity').checked;
       }
       if (options.coordination === 'local') {
         options.peerRange = Number($('peerRange').value);
@@ -146,6 +147,7 @@
     $('chargingPolicy').value = plan.chargingPolicy ?? 'full';
     $('emergency').checked = Boolean(plan.emergency);
     $('parallel').checked = Boolean(plan.parallel);
+    $('dynamicCapacity').checked = Boolean(plan.dynamicCapacity);
     $('autoFail').checked = plan.autoFail;
     $('autoBlackout').checked = plan.autoOutage;
     $('autoSurge').checked = plan.autoSurge;
@@ -161,11 +163,12 @@
       previousPlan ??= settings();
       const economy = ['economy','leadership','election'].includes(drill);
       const local = economy || ['neighbors','silence','regroup'].includes(drill);
-      applyPlan(['energy','parallel'].includes(drill) ? {
+      applyPlan(['energy','parallel','dynamic'].includes(drill) ? {
         count:36, mode:'density', policy:'fairDance', power:'mixed',target:100,ports:3,
         environment:'wind',altitude:'layers',coordination:'local',channel:'adaptive',
         radioPower:true,seed:4,subswarm:true,elections:true,hiveMode:'smart',
-        dispatch:'adaptive',chargingPolicy:'mission',emergency:true,parallel:drill==='parallel',
+        dispatch:'adaptive',chargingPolicy:'mission',emergency:true,parallel:drill!=='energy',
+        dynamicCapacity:drill==='dynamic',
         autoFail:false,autoOutage:true,autoSurge:true,
       } : local || ['hub','partition','weather','altitude'].includes(drill) ? {
         count:36, mode:'density', policy:'fairDance', power:'mixed', target:100, ports:12,
@@ -285,6 +288,10 @@
       case 'chargeCancelled': return [unit(e.robotId) + ' şarj rezervasyonu iptal edildi',hub + ' · Yuva ' + e.port];
       case 'cohortComplete': return [hub + ' · ' + e.wave + '. dalga kapandı',
         e.amount + ' taşıyıcı ayrılmıştı · ' + e.returned + ' dönüş tamamlandı'];
+      case 'capacityShare': return ['Dinamik kapasite · ' + hub + ' · ' + e.wave + '. dalga',
+        'Taban pay ' + e.base + ' · Ayrılan ' + e.amount + ' · Pay üstü ' + e.borrowed];
+      case 'workloadMove': return [unit(e.robotId) + ' dönüş planında farklı kovana yönlendirildi',
+        route + (e.adaptive ? ' · Uyarlı plan' : ' · Normal plan')];
       case 'priorityWave': return ['Sağlık önceliği · ' + e.wave + '. dalga',
         e.amount + '/' + e.total + ' sağlık · ' + e.protected + ' korunan su/gıda seçimi'];
       case 'dispatchShare': return ['Kalkış paylaşımı · ' + route,e.wave + '. dalga · ' +
@@ -493,6 +500,11 @@
     const {rows,reserved}=parallelSnapshot();
     text('parallelNow',p.cohorts.size + '/3 açık dalga');
     text('parallelCapacity','Ayrılan ' + reserved + '/' + s.discovery.waveSize);
+    if (s.dynamicCapacity) {
+      const a=s.discovery.dynamicCapacity, w=p.workload;
+      text('dynamicLive', 'Pay üstü ayrılan ' + packetCount(a?.borrowed ?? 0) +
+        ' · Uyarlı dönüş ' + packetCount(w?.adaptiveMoves ?? 0));
+    }
     for (const {h,c,members,ready,phase,label} of rows) {
       $('parallelK'+h.id).dataset.phase=phase;
       text('parallelState'+h.id,label);
@@ -528,10 +540,17 @@
   function watchStatus() {
     const { pending, reservations } = s.net;
     if (s.stranded) return [strandedTitle(s.endReason), 'Ayrıntılar için Görevler ekranını aç.'];
-    if (s.drill === 'parallel' && !s.mesh?.split && !s.net.blackout && !s.hubs.some(h=>!h.online) && !pending) {
+    if (['parallel','dynamic'].includes(s.drill) && !s.mesh?.split && !s.net.blackout && !s.hubs.some(h=>!h.online) && !pending) {
       const p=s.operation.parallel;
       if (s.finished) return ['Göreve hazır · ' + chargeTime(s.time),p.completed + ' dalga kapandı · ' +
         chargeTime(p.overlapSeconds) + ' örtüşen dalga süresi'];
+      if (s.dynamicCapacity) {
+        const a=s.discovery.dynamicCapacity;
+        return [s.time ? p.cohorts.size + '/3 açık kovan dalgası' : 'Dinamik kapasite deneyi',
+          s.time ? 'Pay üstü ayrılan ' + packetCount(a?.borrowed ?? 0) +
+            ' · Uyarlı dönüş ' + packetCount(p.workload?.adaptiveMoves ?? 0) :
+            '3 kovan · Ortak taşıyıcı sınırı ' + s.discovery.waveSize];
+      }
       return [s.time ? p.cohorts.size + '/3 açık kovan dalgası' : 'Eş zamanlı kovan deneyi',
         s.time ? 'Kovanların anlık görev aşamaları haritanın altında.' : '3 kovan · Ortak uçuş kapasitesi ' +
         s.discovery.waveSize + ' taşıyıcı'];
@@ -1321,6 +1340,12 @@
   const parallelColumns = ['es_zamanli_kovan','aktif_kovan_dalgasi','ayrilan_tasiyici','ayrilan_dalga','kapanan_dalga',
     'en_cok_acik_dalga','ortusen_kalkis','ortusme_sn','en_cok_ayrilan_tasiyici','en_cok_ucan_tasiyici',
     ...[1,2,3].flatMap(id=>['dalga','asama','ayrilan'].map(name=>'K'+id+'_paralel_'+name))];
+  const dynamicColumns = ['dinamik_kapasite','kapasite_karari','taban_pay_ustu_ayrilan','son_kapasite_kovan',
+    'son_taban_pay','son_ust_sinir','son_ayrilan','son_hazir','son_bekleyen','son_bos_kapasite','son_pay_ustu',
+    'kovan_degisen_donus','uyarli_kovan_degisen_donus','incelenen_donus_plani','secilen_uyarli_donus_plani',
+    'ongorulen_pil_kazanci_puan','ongorulen_hazirlik_kazanci_robot_sn',
+    'son_donus_robot','son_donus_onceki_kovan','son_donus_yeni_kovan','son_donus_uyarli',
+    ...[1,2,3].flatMap(id=>['toplam_ayrilan','en_buyuk_dalga','gelen','giden'].map(n=>'K'+id+'_kapasite_'+n))];
   const priorityColumns = ['acil_oncelik','A_rapor','A_bekleme','A_gorevde','A_teslim',
     'A_ilk_teslim_sn','A_son_teslim_sn','A_ilk_5_dk','oncelikli_dalga','korunan_secim'];
   function sampleRow() {
@@ -1435,6 +1460,17 @@
         p.reservedPeak,p.airbornePeak);
       for (const {c,phase,members} of rows) row.push(c?.id ?? '',phase,members.length);
     }
+    if (s.dynamicCapacity) {
+      const a=s.discovery.dynamicCapacity, l=a?.last, w=s.operation.parallel?.workload;
+      const m=w?.lastMove;
+      row.push('evet',a?.decisions ?? 0,a?.borrowed ?? 0,l?.hubId ?? '',
+        l?.base ?? '',l?.limit ?? '',l?.amount ?? '',l?.ready ?? '',l?.backlog ?? '',l?.remaining ?? '',l?.borrowed ?? '',
+        w?.moves ?? 0,w?.adaptiveMoves ?? 0,w?.plans ?? 0,w?.accepted ?? 0,
+        energyPoints(w?.forecastEnergySaved ?? 0),decimal(w?.forecastReadySaved ?? 0),
+        m?.robotId ?? '',m?.previousHubId ?? '',m?.hubId ?? '',m ? (m.adaptive ? 'evet' : 'hayır') : '');
+      for(const id of [1,2,3]) row.push(a?.byHive[id-1] ?? 0,a?.peakByHive[id-1] ?? 0,
+        w?.incoming[id-1] ?? 0,w?.outgoing[id-1] ?? 0);
+    }
     if (s.mesh) {
       const m = s.mesh;
       row.push(m.split ? 'evet' : 'hayır',m.epoch,m.merges,m.merged,m.pending,m.localAssigned,m.localDelivered,
@@ -1510,11 +1546,15 @@
       $('emergency').checked=false;
       $('parallel').checked=false;
     }
+    const parallel=mission && $('parallel').checked;
+    $('dynamicCapacityOption').hidden=!parallel;
+    if (!parallel) $('dynamicCapacity').checked=false;
     s = HiveEngine.create(settings());
     for (const id of ['dispatchLive','dispatchReport','dispatchFilter']) $(id).hidden = !s.operation?.dispatch;
     for (const id of ['energyLive','energyReport','energyFilter']) $(id).hidden=!s.energy;
     for (const id of ['priorityReport','priorityFilter']) $(id).hidden=!s.priority;
     for (const id of ['parallelLive','parallelReport','parallelFilter']) $(id).hidden=!s.operation?.parallel;
+    for (const id of ['dynamicLive','dynamicReport','dynamicFilter']) $(id).hidden=!s.dynamicCapacity;
     $('fleetHint').hidden = largeFleet && count <= 100 && !s.parallel;
     text('fleetHint',s.parallel ? 'Kovan dalgalarının toplam taşıyıcı sınırı ' + s.discovery.waveSize + '.' :
       largeFleet ? 'Her dalgada en fazla ' + s.discovery.waveSize + ' taşıyıcı kalkar.' :
@@ -1568,7 +1608,7 @@
     record();
     clearTip();
     syncControls();
-    text('summary',s.parallel ? 'Kovanlar kendi dalgalarını bağımsız hazırlar. Uçuşlar ortak güvenlik ve kapasite denetiminden geçer.' :
+    text('summary',s.dynamicCapacity ? 'Kovanlar görev yüküne ve hazır taşıyıcılara göre ortak kapasiteyi paylaşır. Güvenli uçuş denetimi sürer.' : s.parallel ? 'Kovanlar kendi dalgalarını bağımsız hazırlar. Uçuşlar ortak güvenlik ve kapasite denetiminden geçer.' :
       s.peers ? 'Yakın robotlar uçuş planlarını paylaşır. Merkez, tüm planları çakışmalara karşı kontrol eder.' : s.hubs ? 'Kesintide her kovan kendi görevlerini yönetir. ' +
       (s.hiveMode === 'smart' ? 'Dönüşte yol ve şarj süresi birlikte değerlendirilir.' :
         'Taşıyıcı ulaşabileceği en yakın açık kovana döner.') : descriptions[s.scenario]);
@@ -1711,7 +1751,7 @@
     editPlan();
   });
   for (const id of ['autoFail','autoBlackout','battery','target','ports','hiveMode','coordination','peerRange',
-    'radioPower','subswarm','elections','dispatch','chargingPolicy','emergency','parallel','delayMs','loss','seed','policy','autoSurge']) {
+    'radioPower','subswarm','elections','dispatch','chargingPolicy','emergency','parallel','dynamicCapacity','delayMs','loss','seed','policy','autoSurge']) {
     $(id).addEventListener('change',editPlan);
   }
   for (const button of $$('[data-need]')) button.addEventListener('click', () => {
@@ -1891,6 +1931,35 @@
     if (hint) text('parallelSelected',unit(d.id)+hint);
   }
 
+  function dynamicReport() {
+    const a=s.discovery?.dynamicCapacity;
+    if (!s.dynamicCapacity || !a) return;
+    const w=s.operation.parallel.workload,l=a.last;
+    text('dynamicSummary','Ortak sınır ' + s.discovery.waveSize + ' taşıyıcı. İlk tur ve ağ bölünmesinde taban pay geçerlidir. Sayaçlar ayrılan bağımsız dalgaları kapsar.');
+    text('dynamicDecisions',packetCount(a.decisions));
+    text('dynamicBorrowed',packetCount(a.borrowed));
+    text('dynamicMoves',packetCount(w?.adaptiveMoves ?? 0));
+    text('dynamicLast',l ? 'Son karar: K' + l.hubId + ' · Taban pay ' + l.base +
+      ' · Üst sınır ' + l.limit + ' · Ayrılan ' + l.amount + ' · Hazır ' + l.ready +
+      ' · Bekleyen ' + l.backlog + '.' : 'Henüz kapasite kararı alınmadı.');
+    text('dynamicWorkload',w ? packetCount(w.accepted) + '/' + packetCount(w.plans) +
+      ' uyarlı dönüş planı seçildi. ' + packetCount(w.moves) + ' dönüş farklı kovana yönlendirildi. ' +
+      'Öngörülen pil kazancı ' + decimal(w.forecastEnergySaved) +
+      ' puan, toplam hazır olma kazancı ' + decimal(w.forecastReadySaved) +
+      ' robot·sn (operasyon süresinden farklıdır).' : 'Henüz dönüş paylaşımı kaydı yok.');
+    $('dynamicRows').replaceChildren(...s.hubs.map(h=>{
+      const tr=document.createElement('tr');
+      const th=document.createElement('th');
+      th.scope='row';
+      th.textContent='K'+h.id;
+      tr.append(th);
+      for (const n of [a.byHive[h.id-1],a.peakByHive[h.id-1],w?.incoming[h.id-1] ?? 0,w?.outgoing[h.id-1] ?? 0]) {
+        tr.insertCell().textContent=packetCount(n);
+      }
+      return tr;
+    }));
+  }
+
   function energyReport() {
     const e=s.energy;
     if (!e) return;
@@ -1971,6 +2040,7 @@
       const op = s.operation;
       const { lastDelivery, dispatch } = op;
       parallelReport();
+      dynamicReport();
       energyReport();
       const lastHome = watch.lastHome;
       const complete = s.finished && !s.stranded;
@@ -2153,7 +2223,8 @@
   const groupEvents = new Set(['groupFormed','groupLeader','groupClosed','groupGuide',...Object.keys(electionLabels)]);
   const airEvents = new Set(['zoneClosed','zoneOpened','zoneRejected','hubRejected','rerouted','overflight','wind']);
   const chargeEvents = new Set(['chargeBooked','chargeCancelled','chargeResumed','charged','charging','waiting']);
-  const hubEvents = new Set([...hubChanges,...chargeEvents,'dispatchShare','returnPlan','returning','home','waiting','charging','chargeResumed','charged','loading']);
+  const dynamicEvents = new Set(['capacityShare','workloadMove']);
+  const hubEvents = new Set([...hubChanges,...chargeEvents,...dynamicEvents,'dispatchShare','returnPlan','returning','home','waiting','charging','chargeResumed','charged','loading']);
   const rescueEvents = new Set(['failed','skippedFailure','pending','handover','pickup','recovered',
     'replacement','resumed','stranded']);
   const eventLimit = 40, taskLimit = 100;
@@ -2199,6 +2270,7 @@
       if (group === 'peerSafety') return peerSafety.has(e.type);
       if (group === 'groups') return groupEvents.has(e.type);
       if (group === 'elections') return Boolean(electionLabels[e.type]);
+      if (group === 'dynamic') return dynamicEvents.has(e.type);
       if (group === 'parallel') return ['wave','loading','cohortComplete'].includes(e.type) && e.hubId!=null;
       if (group === 'energy') return chargeEvents.has(e.type) || (e.type==='sortie' && e.partial);
       if (group === 'priority') return e.type==='priorityWave' || (e.target==='A' &&
@@ -2252,7 +2324,7 @@
     text('ledgerStats',clock(s.time) + ' · ' + s.stats.delivered + '/' + (objective() || '—') +
       ' teslim · ' + s.stats.handovers + ' ' + action +
       (s.discovery ? '' : ' · İlk dağıtımda ' + initialBids + ' teklif'));
-    $('eventGroup').value = s.parallel ? 'parallel' : s.energy ? 'energy' : s.groups ? (s.groups.failovers ? 'groupFailover' : s.election ? 'elections' : s.groups.changes ? 'groupLeader' : 'groups') :
+    $('eventGroup').value = s.dynamicCapacity ? 'dynamic' : s.parallel ? 'parallel' : s.energy ? 'energy' : s.groups ? (s.groups.failovers ? 'groupFailover' : s.election ? 'elections' : s.groups.changes ? 'groupLeader' : 'groups') :
       s.peers?.channel?.adaptive?.switches ? 'peerSwitch' :
       usesRelay() && s.peers.channel.usedRelay ? 'peerRelay' :
       s.peers ? 'peers' : s.airspace ? 'air' : meshActive() ? 'mesh' : s.drill === 'hub' ? 'switches' :
@@ -2371,6 +2443,7 @@
       (s.energy ? ';' + chargeColumns.join(';') : '') +
       (s.priority ? ';' + priorityColumns.join(';') : '') +
       (s.operation?.parallel ? ';' + parallelColumns.join(';') : '') +
+      (s.dynamicCapacity ? ';' + dynamicColumns.join(';') : '') +
       (meshActive() ? ';' + meshColumns.join(';') : '');
     const lines = samples.slice();
     if (lines.at(-1)[3] !== decimal(s.time)) lines.push(sampleRow());
@@ -2390,6 +2463,7 @@
       (s.operation?.dispatch ? '-waves' : '') +
       (s.energy ? '-mission-charge' : '') + (s.priority ? '-urgent' : '') +
       (s.operation?.parallel ? '-parallel' : '') +
+      (s.dynamicCapacity && s.drill!=='dynamic' ? '-dynamic' : '') +
       (s.hubs ? '-' + s.hiveMode : '') + (s.operation && s.drill !== 'none' ? '-' + s.drill : '') +
       (meshActive() && !mergeTime() ? '-partition' : '') + '.csv';
     link.click();

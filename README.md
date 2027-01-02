@@ -6,6 +6,22 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında hem tek düzlemde hem üç irtifa katmanında uçuşları gösteriyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 2.0 · Dinamik kovan kapasitesi
+
+Kovanlar hazır taşıyıcı, bildirilmiş görevler, pil ve tahmini uçuş mesafesine göre gerçekten boşta kalan kapasiteyi paylaşabilir. Yakın zamanda dönüşü tamamlanacak kovanların nominal kapasitesi korunur. Hazır taşıyıcı eksiği olan kovanlar için alternatif dönüş rotaları karşılaştırılır; yalnızca tahmini hazır olma ve pil bütçesini kötüleştirmeyen planlar seçilebilir. Bağımsız kalkış ve yeni dinamik seçenek varsayılan olarak kapalıdır.
+
+| Robot · tohum / koşul | 1.9 hazır bitiş (sn) | 2.0 hazır bitiş (sn) | Uçuş ve radyo tüketimi değişimi |
+|---|---:|---:|---:|
+| 36 · 4 / kesinti | 305,97 | 296,53 | +%2,85 |
+| 36 · 17 / %50 kayıp | 308,53 | 292,60 | +%2,09 |
+| 36 · 42 / elle kesintisiz | 321,70 | 286,13 | -%0,26 |
+| 500 · 42 / kesinti | 595,30 | 585,13 | +%0,25 |
+| 1.000 · 42 / kesinti | 624,00 | 624,00 | %0,00 |
+
+On koşuda toplam 4.600 kapsül teslim edildi, taşıyıcılar döndü ve temas ya da hava sahası ihlali gözlenmedi. 1.000 robotta nominal paylar yeterli olduğundan dinamik kural fazladan kapasite almadı; 96 taşıyıcı sınırı ve v1.9 performansı korundu. 600 saniye altı hedefi henüz elde edilmedi.
+
+**Arıza deneyi → Dinamik kapasite → Başlat** ile gösterimi aç. Görevler panelindeki kapasite ve dönüş paylaşımı raporunu incele. `npm run dynamic` ve `node scripts/dynamic-sweep.js 1000 both 42 disrupted` ile karşılaştır. [Algoritma, ölçümler ve sınırlar](docs/dinamik-kapasite.md)
+
 ## 1.9 · Bağımsız kovan operasyonları
 
 İsteğe bağlı **Eş zamanlı kovanlar** modu ile üç kovanın her biri kendi yükleme, ek şarj, kalkış ve dönüş grubunu yönetebilir. Bir kovan önceki grubunu tamamladığında diğerlerini beklemeden yeni görevler alır. Ortak hava sahası denetimi, park ve iniş rezervasyonları ile toplam taşıyıcı sınırı korunur.

@@ -310,6 +310,85 @@
     return selected;
   }
 
+  // Proposals consume only acknowledged, pad-clipped work. The common
+  // traffic controller can lend spare seats but the mesh replica never
+  // imports another hive's backlog during a partition.
+  function adjustableLimit(s,teams,hubId,base,remaining,pads) {
+    const team=teams.get(hubId);
+    // Initial reports, radio neighbors and launch paths are still settling.
+    // Keep the first round on the known nominal allocation. Like shared
+    // wave sizing, adaptation begins only after an initial cohort history.
+    if (s.mesh.split || s.discovery.wave<s.hubs.filter(h=>h.online).length) {
+      return Math.min(team.length,base,remaining);
+    }
+    const jobs=s.zones.map((z,i)=>Math.min(z.waiting,pads[i].length));
+    const backlog=jobs.reduce((n,x)=>n+x,0);
+    if (!backlog) return 0;
+    // A free hive's bid is its useful ready supply, tempered by estimated
+    // round-trip length and battery. Cap the supply factor so a populous
+    // station cannot permanently starve a small one. Estimates influence
+    // admission only; the physical route and energy guards still decide.
+    const readyByHive=s.hubs.map(h=>s.drones.filter(d=>d.hubId===h.id && standby(d) &&
+      !d.cohort && d.hops!=null && !s.net.reservations.has(d.id)));
+    const freshByHive=readyByHive.map(crew=>crew.filter(d=>!d.sorties).length);
+    const nominations=[];
+    for (const [id,crew] of teams) {
+      if (!crew.length || !operation.hiveFree(s,id)) continue;
+      const hive=s.hubs[id-1];
+      const length=s.zones.reduce((n,z,i)=>n+jobs[i]*distance(hive,z),0)/backlog;
+      const battery=crew.slice(0,base).reduce((n,d)=>n+d.battery,0)/Math.min(base,crew.length);
+      const fresh=freshByHive[id-1];
+      const supply=Math.min(base*1.5,fresh+0.5*(crew.length-fresh));
+      const weight=supply*(.75+.25*battery/100)/(1+length/300);
+      const otherFresh=freshByHive.some((n,i)=>i!==id-1 && n>=base);
+      // Reuse ordinarily stays within the nominal share while a different
+      // hive has at least one fresh quota available.
+      const ceiling=otherFresh ? Math.max(base,fresh) : base*2;
+      nominations.push({id,weight,max:Math.min(crew.length,ceiling),nominal:Math.min(base,crew.length)});
+    }
+    // A returning group releases seats one-by-one. Do not take a near-ready
+    // neighbor's newly freed nominal seats just before it can launch again.
+    // Active stations without sufficient ready carriers really do lend them.
+    const reserve=[...s.operation.parallel.cohorts.values()].reduce((n,c)=>n+(c.phase==='returning' ?
+      Math.max(0,Math.min(base,readyByHive[c.hubId-1].length)-c.members.length) : 0),0);
+    let capacity=Math.min(Math.max(0,remaining-reserve),backlog);
+    const bid=nominations.find(n=>n.id===hubId);
+    if (!bid) return 0;
+    if (nominations.length===1) return Math.min(team.length,capacity,bid.max);
+    // Fully-ready neighbors keep their nominal seats where possible.
+    // Weight allocation of genuinely scarce or excess capacity, prioritizing
+    // fresh batteries, proximity and available crew rather than raw fleet size.
+    const shares=nominations.map(n=>({...n,max:Math.min(n.max,Math.ceil(base*1.5)),amount:0}));
+    const budget=capacity;
+    const totalWeight=shares.reduce((n,x)=>n+x.weight,0);
+    for (const n of shares) if (capacity>0) { n.amount++; capacity--; }
+    while (capacity>0) {
+      const below=shares.some(n=>n.amount<n.nominal);
+      let best;
+      for (const n of shares) {
+        if (n.amount>=n.max || below && n.amount>=n.nominal) continue;
+        const deficit=budget*n.weight/totalWeight-n.amount;
+        if (!best || deficit>best.deficit) best={n,deficit};
+      }
+      if (!best) break;
+      best.n.amount++;
+      capacity--;
+    }
+    return shares.find(n=>n.id===hubId).amount;
+  }
+
+  function capacityRecord(s,hubId,base,limit,amount,ready,remaining,backlog,wave) {
+    const m=s.discovery.dynamicCapacity;
+    if (!m) return;
+    const borrowed=Math.max(0,amount-base);
+    m.decisions++;
+    m.borrowed+=borrowed;
+    m.byHive[hubId-1]+=amount;
+    m.peakByHive[hubId-1]=Math.max(m.peakByHive[hubId-1],amount);
+    m.last={hubId,base,limit,amount,ready,backlog,remaining,borrowed};
+    if (borrowed) event(s,'capacityShare',{...m.last,wave});
+  }
+
   // Independent launch transactions are evaluated on the same radio tick
   // whether the caller advances one frame or a long headless batch. Refresh
   // reachability before assigning any new job while other aircraft fly.
@@ -327,16 +406,25 @@
 
     const start = info.turn || 0;
     const localCap = Math.ceil(info.waveSize/Math.max(1,s.hubs.filter(h=>h.online).length));
+    const teams=new Map(Array.from({length:s.hubs.length},(_,i)=>{
+      const id=(start+i)%s.hubs.length+1;
+      return [id,available.filter(d=>d.hubId===id)];
+    }));
     let launched = false;
     for (let i=0;i<s.hubs.length;i++) {
       const index=(start+i)%s.hubs.length, hubId=index+1;
       const remaining=operation.capacity(s);
       if (!remaining) break;
       if (!operation.hiveFree(s,hubId)) continue;
-      const team = available.filter(d=>d.hubId===hubId);
+      const team = teams.get(hubId);
       if (!team.length) continue;
-      const limit = Math.min(team.length,localCap,remaining);
       const pads = openPads(s,records);
+      const limit = s.dynamicCapacity ? adjustableLimit(s,teams,hubId,localCap,remaining,pads) :
+        Math.min(team.length,localCap,remaining);
+      if (!limit) continue;
+      // Telemetry must not expose another replica's unacknowledged queue.
+      const backlog=s.dynamicCapacity ? (s.mesh.split ? s.mesh.rows(hubId).filter(r=>
+        r.status==='waiting'&&r.authority===hubId).length : s.zones.reduce((n,z)=>n+z.waiting,0)) : 0;
       const guard = s.emergency ? {protected:0} : null;
       let selected;
       if (s.mesh.split) {
@@ -367,6 +455,7 @@
       info.wave=wave;
       info.turn=(index+1)%s.hubs.length;
       operation.load(s,selected.length,{id:wave,hubId,members:offers.map(o=>o.robotId)});
+      capacityRecord(s,hubId,localCap,limit,selected.length,team.length,remaining,backlog,wave);
       launched=true;
     }
     return launched;
@@ -476,6 +565,7 @@
     const info = s.discovery = { radius:80, scoutCount:3, wave:0, waveSize:Math.min(96,Math.ceil(carriers/2)),
       observed:0, repeated:0,
       pending:0, reported:0, autoSurge, policy, cursor:0, temporaryScans:0, resumed:0 };
+    if (s.dynamicCapacity) info.dynamicCapacity={decisions:0,borrowed:0,last:null,peakByHive:[0,0,0],byHive:[0,0,0]};
     for (const d of s.drones) {
       Object.assign(d,{ role:'carrier', state:'done', taskId:null, leg:null,
         target:null, slot:null, queue:[] });

@@ -80,6 +80,9 @@
     if (s.dispatchMode==='adaptive') dispatch.attach(s.operation);
     if (s.parallel) s.operation.parallel = { cohorts:new Map(),started:0,completed:0,
       peak:0,overlap:0,overlapSeconds:0,airbornePeak:0,reservedPeak:0 };
+    if (s.dynamicCapacity) s.operation.parallel.workload={
+      moves:0,adaptiveMoves:0,plans:0,accepted:0,forecastEnergySaved:0,forecastReadySaved:0,
+      incoming:[0,0,0],outgoing:[0,0,0],lastMove:null };
   }
 
   const parallelActive = s => !!s.operation.parallel?.cohorts.size;
@@ -483,6 +486,23 @@
     if (s.hubs) {
       const view = op.dispatch && !reroute && !preset ? dispatch.returnView(s,group) : s;
       let routes = preset;
+      let workloadChoice;
+      const workload=op.parallel?.workload;
+      // Rebalancing is a physical return decision, never a reassignment
+      // of a committed task or an isolated journal. Keep emergency and
+      // specialist routes on their original safety path.
+      const share=!!workload && !reroute && !preset && !s.mesh.split && !s.net.blackout &&
+        group.every(d=>d.cohort!=null && !d.diversionHome && s.hubs[d.hubId-1].online);
+      if (!routes && share) {
+        workloadChoice=hubs.workloadPlan({...view,energySafety:true},group);
+        routes=workloadChoice.routes;
+        if (workloadChoice.evaluated) workload.plans++;
+        if (workloadChoice.accepted) {
+          workload.accepted++;
+          workload.forecastEnergySaved+=workloadChoice.energySaved;
+          workload.forecastReadySaved+=workloadChoice.readySaved;
+        }
+      }
       if (!routes && s.parallel) {
         // Honor future diversion promises established by the closure check.
         // A subsequent ordinary return may use neither those pads nor the
@@ -512,6 +532,15 @@
           const diverted = !s.hubs[previousHubId-1].online || reroute;
           if (diverted) op.diversions++;
           log(s,diverted ? 'diverted' : 'returnPlan',d,{previousHubId});
+          if (share && !diverted) {
+            const adaptive=!!workloadChoice?.accepted;
+            workload.moves++;
+            if (adaptive) workload.adaptiveMoves++;
+            workload.incoming[hubId-1]++;
+            workload.outgoing[previousHubId-1]++;
+            log(s,'workloadMove',d,{previousHubId,adaptive});
+            workload.lastMove=s.events[s.events.length-1];
+          }
         }
       }
     }
