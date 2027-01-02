@@ -63,7 +63,7 @@
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v2.3.0</span>
+      <span class="version">v2.4.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -83,6 +83,7 @@
             <option value="none">Standart plan</option>
             <option value="fleetplan">Öngörülü filo planı</option>
             <option value="objective">Çok hedefli optimizasyon</option>
+            <option value="chargebalance">Dinamik şarj yükü</option>
             <option value="predictive">Öngörülü şarj</option>
             <option value="dynamic">Dinamik kapasite</option>
             <option value="parallel">Eş zamanlı kovanlar</option>
@@ -219,6 +220,7 @@
           <span id="predictiveLive" hidden></span>
           <span id="fleetPlanLive" hidden></span>
           <span id="objectiveLive" hidden></span>
+          <span id="balanceLive" hidden></span>
         </div>
         <section id="parallelLive" aria-label="Kovanların eş zamanlı görevleri" hidden>
           <div class="parallelHead">
@@ -400,6 +402,10 @@
           <div id="objectiveOption" hidden>
             <label><input type="checkbox" id="multiObjective" aria-describedby="objectiveHint">Çok hedefli optimizasyon</label>
             <p id="objectiveHint">Bilinen son görevler için atama, dönüş ve şarj sırasını hazır olma, pil maliyeti ve gecikme dayanıklılığı tahminleriyle karşılaştırır. Önceki dalgalarda mevcut plan korunur.</p>
+          </div>
+          <div id="balanceOption" hidden>
+            <label><input type="checkbox" id="chargeBalance" aria-describedby="balanceHint">Dinamik şarj yükü</label>
+            <p id="balanceHint">Kovanların şarj noktası yükleri ve beklenen dönüşleri karşılaştırılır. Mevcut planı iyileştiren güvenli seçenekler değerlendirilir; şarj noktası sayısı değişmez.</p>
           </div>
           <div id="priorityOption" hidden>
             <label><input type="checkbox" id="emergency" aria-describedby="priorityHint">Acil yardım önceliği</label>
@@ -614,6 +620,25 @@
             <p id="objectiveLastQueue"></p>
             <p id="objectiveActual"></p>
             <p>Karar bazlı tahmini farklar birbirini örtebilir. Bunlar operasyonun gerçekleşen süre veya pil tasarrufu değildir. Gecikme senaryosu yalnızca bir stres tahminidir.</p>
+          </section>
+          <section id="balanceReport" aria-labelledby="balanceTitle" hidden>
+            <h3 id="balanceTitle">Dinamik şarj yükü</h3>
+            <dl>
+              <div><dt>Görev planı (seçilen / aday)</dt><dd id="balanceDispatchCount"></dd></div>
+              <div><dt>Dönüş planı (seçilen / aday)</dt><dd id="balanceReturnCount"></dd></div>
+              <div><dt>Ölçülen en yüksek yük / nokta</dt><dd id="balancePeak"></dd></div>
+            </dl>
+            <p id="balanceGuard"></p>
+            <h4 class="balanceSubhead">Kovanların şarj yükü</h4>
+            <p class="balanceCaption">Kullanım, açık şarj noktalarında ölçülen dolu sürenin oranıdır. İş yükü ve sıra her saniye örneklenir; şarjdaki ve sıradaki robotların kalan şarj işi ölçülür. Hazır olma ufku beklenen dönüşleri de içeren tahmindir.</p>
+            <div id="balanceHives" role="group" aria-label="Kovan bazında ölçülen şarj yükü ve tahmini hazırlık"></div>
+            <p id="balanceMeasurements"></p>
+            <p id="balanceDispatchEstimates"></p>
+            <p id="balanceReturnEstimates"></p>
+            <p id="balanceLastDispatch"></p>
+            <p id="balanceLastReturn"></p>
+            <p id="balanceActual"></p>
+            <p>Karar başına tahmin edilen farklar birbirini örtebilir. Bunlar gerçekleşmiş operasyon süresi veya enerji tasarrufu değildir.</p>
           </section>
           <section id="energyReport" aria-labelledby="energyTitle" hidden>
             <h3 id="energyTitle">Göreve göre şarj</h3>
@@ -835,6 +860,7 @@
           <option value="rescue">Devir ve roller</option>
           <option id="fleetPlanFilter" value="fleetplan" hidden>Öngörülü filo planı</option>
           <option id="objectiveFilter" value="objective" hidden>Çok hedefli optimizasyon</option>
+          <option id="balanceFilter" value="chargebalance" hidden>Dinamik şarj yükü</option>
           <option id="predictiveFilter" value="predictive" hidden>Öngörülü şarj</option>
           <option id="dynamicFilter" value="dynamic" hidden>Dinamik kapasite</option>
           <option id="parallelFilter" value="parallel" hidden>Kovan dalgaları</option>
@@ -891,6 +917,9 @@
     <article>
       <h2 id="guideTitle">Kovan modeli nasıl çalışıyor?</h2>
       <p>HiveWing taşıyıcıları HivePod kapsüllerini yardım bölgelerine götürür. Bir kapsül ancak iniş süresi dolduğunda teslim edilmiş sayılır. Harita ve talepler kurgusaldır.</p>
+      <h3>Dinamik şarj yükü</h3>
+      <p><b>Arıza deneyi → Dinamik şarj yükü → Başlat</b> ile kovanların şarj yoğunluğunu ve alternatif planları izle. Standart planda <b>Çok hedefli optimizasyon</b> seçeneğini açarak denemeyi etkinleştir.</p>
+      <p><b>Görevler → Dinamik şarj yükü</b> bölümünde şarj noktası kullanımını, kuyrukları ve şarj işi miktarını karşılaştır. Gelecek dönüşlerle ilgili tahminler gerçek ölçümlerden ayrı gösterilir. Güvenli uçuş ve enerji rezervi denetimleri sürer.</p>
       <h3>Çok hedefli optimizasyon</h3>
       <p><b>Arıza deneyi → Çok hedefli optimizasyon → Başlat</b> ile son görevlerin atama, dönüş ve şarj kararlarını izle. Önceki dalgalarda mevcut plan korunur. Standart planda <b>Öngörülü filo planlaması</b> etkinleştirildiğinde bu seçenek açılır.</p>
       <p><b>Görevler → Çok hedefli optimizasyon</b> bölümünde seçilen plan sayılarıyla kararların tahmini etkilerini, gerçek son teslim ve tam bitiş kayıtlarından ayrı olarak incele. Tahminler gelecekteki arızaları veya yeni talepleri garanti etmez.</p>

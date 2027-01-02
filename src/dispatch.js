@@ -10,12 +10,13 @@
   const HZ=30,LOAD_TIME=2,EPS=1e-8;
   const chargeTime=(points,rate)=>Math.max(0,Math.ceil(points*HZ/rate-1e-9))/HZ;
 
-  function attach(op,predictive=false,adaptiveFleet=false,multiObjective=false) {
+  function attach(op,predictive=false,adaptiveFleet=false,multiObjective=false,chargeBalance=false) {
     op.dispatch = {waves:0,adjusted:0,lastSize:0,peak:0,unique:0,
       reason:null,shared:0,lastShare:null};
     if (predictive) op.dispatch.predictive={evaluated:0,accepted:0,readySaved:0,energySaved:0,last:null};
     if (adaptiveFleet) op.dispatch.fleet={evaluated:0,accepted:0,readySaved:0,energySaved:0,last:null};
     if (multiObjective) op.dispatch.multi={evaluated:0,accepted:0,readySaved:0,energySaved:0,robustSaved:0,last:null};
+    if (chargeBalance) op.dispatch.balance={evaluated:0,accepted:0,readySaved:0,energySaved:0,loadSaved:0,last:null};
   }
 
   // Use the original first departure while the initial reports settle.
@@ -240,9 +241,12 @@
       charge+=work;
       find(e.d.hubId).returns.push({id:e.d.id,arrival:back.arrival/HZ-s.time,work});
     }
-    let ready=0,totalReady=0;
+    let ready=0,totalReady=0,load=0;
     for (const l of ledgers) {
       const p=s.energy.project(l.hub,undefined,l.hub.queue,[...l.outbound,...l.pre,...l.returns],stress ? 1 : 0);
+      // The cohort contributes physical charging work, not elapsed idle
+      // time. Normalize by actual ports to compare incremental workload.
+      load=Math.max(load,[...l.pre,...l.returns].reduce((sum,j)=>sum+j.work,0)/l.hub.ports);
       const knownReady=Math.max(0,...p.free,...p.done.values());
       ready=Math.max(ready,knownReady);
       for (const job of l.returns) {
@@ -251,7 +255,7 @@
         totalReady+=done;
       }
     }
-    return {ready,totalReady,energy,charge,preflight,medicalTimes,delivery:delivery/HZ-s.time,
+    return {ready,totalReady,energy,charge,load,preflight,medicalTimes,delivery:delivery/HZ-s.time,
       medical:medical ? medical/HZ-s.time : 0};
   }
 
@@ -475,11 +479,160 @@
     return offers;
   }
 
+  // A rectangular deterministic assignment: one row per ticket and one
+  // column per available carrier. Uses only inexpensive geometric costs;
+  // the final offers still pass exact two-scenario route/queue forecasts.
+  // Time O(tickets² * available); storage O(tickets * available).
+  function minAssignment(cost) {
+    const n=cost.length,m=cost[0]?.length || 0;
+    if (!n || n>m) return [];
+    const u=Array(n+1).fill(0),v=Array(m+1).fill(0),p=Array(m+1).fill(0),way=Array(m+1).fill(0);
+    for (let i=1;i<=n;i++) {
+      p[0]=i;
+      const used=Array(m+1).fill(false),min=Array(m+1).fill(Infinity);
+      let j0=0;
+      do {
+        used[j0]=true;
+        const i0=p[j0];
+        let delta=Infinity,j1=0;
+        for (let j=1;j<=m;j++) {
+          if (used[j]) continue;
+          const cur=cost[i0-1][j-1]-u[i0]-v[j];
+          if (cur<min[j]-EPS) { min[j]=cur;way[j]=j0; }
+          if (min[j]<delta-EPS) { delta=min[j];j1=j; }
+        }
+        if (!Number.isFinite(delta)) return [];
+        for (let j=0;j<=m;j++) {
+          if (used[j]) { u[p[j]]+=delta;v[j]-=delta; }
+          else min[j]-=delta;
+        }
+        j0=j1;
+      } while(p[j0]);
+      do { const j1=way[j0];p[j0]=p[j1];j0=j1; } while(j0);
+    }
+    const columns=Array(n);
+    for (let j=1;j<=m;j++) if(p[j]) columns[p[j]-1]=j-1;
+    return columns;
+  }
+
+  // Joint crew and ticket matching increases the search radius compared
+  // to one standby substitution or pair exchange. Preserve every ticket's
+  // baseline hive and the sortie histogram, and do not add extra launches.
+  function balanceCandidates(s,available,slots,baseline,known) {
+    const prior=baseline.map(o=>s.drones[o.robotId-1]);
+    const groups=new Map();
+    for(const offer of baseline) {
+      const hubId=s.drones[offer.robotId-1].hubId;
+      const group=groups.get(hubId)||[];
+      group.push({offer,task:s.tasks[offer.taskId-1]});
+      groups.set(hubId,group);
+    }
+    const seen=new Set([baseline.map(o=>o.robotId+':'+o.taskId).sort().join(',')]);
+    const proposals=[];
+    for (const strategy of ['joint-load','joint-cycle']) {
+      const offers=[];
+      for (const [hubId,entries] of groups) {
+        const pool=available.filter(d=>d.hubId===hubId).sort((a,b)=>a.id-b.id);
+        if (pool.length<entries.length) return proposals;
+        const {hub,outbound}=known.get(hubId);
+        if (!hub.ports) return proposals;
+        const goals=pool.map(d=>s.energy.goal(d.home));
+        const projected=s.energy.project(hub,undefined,hub.queue,outbound);
+        const pressure=1+Math.min(3,Math.max(0,...projected.free)/45);
+        // Rank by participation first. The finite geometric costs are
+        // seconds-equivalent; the large rank coefficient makes sorties
+        // lexically dominate the proxy at the supported map scale.
+        const rows=entries.slice().sort((a,b)=>a.offer.taskId-b.offer.taskId);
+        const cost=rows.map(({task})=>pool.map((d,i)=>{
+          const out=distance(d,task.slot),back=distance(d.home,task.slot),path=out+back;
+          const use=path/24+11;
+          const pre=Math.max(0,s.net.reserve+use+3-d.battery)/s.operation.rate;
+          const work=Math.max(0,goals[i]-Math.max(d.battery,s.net.reserve+use+3)+use)/s.operation.rate;
+          const delivery=out/36+pre+2+(d.id%5)*.25;
+          const service=pressure*(pre+work)/hub.ports;
+          return d.sorties*1e6+service+(strategy==='joint-load' ?
+            .12*(delivery+back/36) : delivery+back/36+pre+.2*work);
+        }));
+        const assignment=minAssignment(cost);
+        if (assignment.length!==rows.length) return proposals;
+        for(let i=0;i<rows.length;i++) offers.push({robotId:pool[assignment[i]].id,taskId:rows[i].offer.taskId});
+      }
+      const crew=offers.map(o=>s.drones[o.robotId-1]);
+      if (!fairCrew(prior,crew)) continue;
+      const key=offers.map(o=>o.robotId+':'+o.taskId).sort().join(',');
+      if(seen.has(key)) continue;
+      seen.add(key);
+      // Preserve genuine proposal counts from the auction for this exact
+      // chosen crew. Joint matching is a post-auction local assignment.
+      const bids=new Map(auction.allocate(crew,slots).map(o=>[o.taskId,o.bids]));
+      proposals.push({strategy,offers:offers.map(o=>({...o,bids:bids.get(o.taskId)}))
+        .sort((a,b)=>a.robotId-b.robotId)});
+    }
+    return proposals;
+  }
+
+  function balanceChoose(s,available,slots,baseline) {
+    const m=s.operation.dispatch?.balance;
+    if (!m || !s.chargeBalance || !s.energy?.project || !s.energy?.outboundForecast ||
+        s.mesh.split || s.net.blackout || !s.hubs.every(h=>h.online) ||
+        s.discovery.wave<s.hubs.length || s.tasks.length!==s.operation.target ||
+        s.net.pending || s.net.reservations?.size || s.net.requests?.size ||
+        s.drones.some(d=>d.queue?.length)) return baseline;
+    // A local queue forecast is not a proof about future waves. Restrict
+    // this richer search to the final assignment with all remaining tickets
+    // already acknowledged; newly revealed or recovered work disables it.
+    const selectedIds=new Set(baseline.map(o=>o.taskId));
+    if (!s.tasks.every(t=>['loading','flight','drop','delivered'].includes(t.status) ||
+        t.status==='waiting' && selectedIds.has(t.id))) return baseline;
+    const known=new Map([...new Set(baseline.map(o=>s.drones[o.robotId-1].hubId))].map(id=>{
+      const hub=s.hubs.find(h=>h.id===id);
+      return [id,{hub,outbound:s.energy.outboundForecast(hub)}];
+    }));
+    const candidates=balanceCandidates(s,available,slots,baseline,known);
+    if (!candidates.length) return baseline;
+    const before=fleetForecast(s,baseline,known);
+    if (!before) return baseline;
+    let robust=null,best=null;
+    for(const {strategy,offers} of candidates) {
+      m.evaluated++;
+      const after=fleetForecast(s,offers,known);
+      // Lower the required peak additional work per physical charging port
+      // without sacrificing any of the original exact forecast objectives.
+      if (!noWorse(before,after) || before.load-after.load<1/HZ-EPS) continue;
+      robust=robust || fleetForecast(s,baseline,known,true);
+      if (!robust) return baseline;
+      const stress=fleetForecast(s,offers,known,true);
+      if (!noWorse(robust,stress) || stress.load>robust.load+EPS) continue;
+      const score=(before.load-after.load)+(before.ready-after.ready)+(robust.ready-stress.ready);
+      if(!best || score>best.score+EPS) best={strategy,offers,after,stress,score};
+    }
+    if (!best) return baseline;
+    const {strategy,offers,after,stress}=best;
+    m.accepted++;
+    m.readySaved+=Math.max(0,before.ready-after.ready);
+    m.energySaved+=Math.max(0,before.energy-after.energy);
+    m.loadSaved+=Math.max(0,before.load-after.load);
+    m.last={type:'balanceDispatch',time:s.time,wave:s.discovery.wave+1,
+      hubId:known.size===1 ? [...known.keys()][0] : null,robotId:null,
+      taskId:null,target:null,from:null,bids:0,strategy,amount:offers.length,
+      beforeReady:before.ready,afterReady:after.ready,beforeEnergy:before.energy,afterEnergy:after.energy,
+      beforeLoad:before.load,afterLoad:after.load,beforeRobust:robust.ready,afterRobust:stress.ready};
+    s.events.push(m.last);
+    return offers;
+  }
+
+  // Every earlier accepted proposal remains intact, avoiding double-counting
+  // or attributing an older decision to a new experimental algorithm.
+  function finalChoose(s,available,slots,baseline) {
+    const objective=objectiveChoose(s,available,slots,baseline);
+    return objective===baseline ? balanceChoose(s,available,slots,baseline) : objective;
+  }
+
   // Compare offers for the exact same tickets and landing slots. No task
   // changes owner until the winning proposal is committed by discovery.
   function choose(s,available,jobs,slots,initial) {
     if (s.mesh.split || !s.discovery.wave) return initial;
-    if (available.length===jobs.length) return s.multiObjective ? objectiveChoose(s,available,slots,initial) : initial;
+    if (available.length===jobs.length) return s.multiObjective || s.chargeBalance ? finalChoose(s,available,slots,initial) : initial;
     const team = volunteers(s,available,jobs);
     const prior = new Map(initial.map(o=>[o.taskId,s.drones[o.robotId-1]]));
     const ids = new Set(initial.map(o=>o.robotId));
@@ -496,7 +649,7 @@
     if (tail!==winning) winning=tail;
     else {
       const fleet=fleetChoose(s,available,slots,winning);
-      winning=fleet===winning ? objectiveChoose(s,available,slots,winning) : fleet;
+      winning=fleet===winning ? finalChoose(s,available,slots,winning) : fleet;
     }
     if (winning===initial) return initial;
     for (const {robotId,taskId,bids} of winning) {

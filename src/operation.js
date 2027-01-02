@@ -77,13 +77,14 @@
     s.operation = { target, ports, activePorts:ports, reassigned:0, diversions:0, rate:6, queue:[], docks:[], returns:0,
       cycles:0, started:0, reloads:0, peakQueue:0, waitTotal:0, maxWait:0,
       sorties:0, lastDelivery:null, loadingUntil:null, returnAt:null };
-    if (s.dispatchMode==='adaptive') dispatch.attach(s.operation,s.predictiveCharging,s.adaptiveFleet,s.multiObjective);
+    if (s.dispatchMode==='adaptive') dispatch.attach(s.operation,s.predictiveCharging,s.adaptiveFleet,s.multiObjective,s.chargeBalance);
     if (s.parallel) s.operation.parallel = { cohorts:new Map(),started:0,completed:0,
       peak:0,overlap:0,overlapSeconds:0,airbornePeak:0,reservedPeak:0 };
     if (s.dynamicCapacity) s.operation.parallel.workload={
       moves:0,adaptiveMoves:0,plans:0,accepted:0,forecastEnergySaved:0,forecastReadySaved:0,
       incoming:[0,0,0],outgoing:[0,0,0],lastMove:null };
     if (s.predictiveCharging) s.operation.earlyReturn={batches:0,robots:0,rejected:0};
+    if (s.chargeBalance) s.operation.balanceReturn={evaluated:0,accepted:0,guardRejected:0,energySaved:0,readySaved:0,tailSaved:0,arrivalSaved:0,last:null};
     if (s.multiObjective) s.operation.multiReturn={evaluated:0,accepted:0,guardRejected:0,energySaved:0,readySaved:0,tailSaved:0,arrivalSaved:0,last:null};
   }
 
@@ -524,7 +525,7 @@
         log(s,'stranded',null,{reason:s.endReason});
         return;
       }
-      let predictiveChoice=null;
+      let predictiveChoice=null,objectiveChoice=null;
       if (s.predictiveCharging && share && !early) {
         const proposal=hubs.predictivePlan({...view,energySafety:true},group,routes);
         const m=s.energy.predictive;
@@ -545,19 +546,40 @@
           if (previewReturn(s,group,proposal.routes)) m.guardRejected++;
           else {
             routes=proposal.routes;
-            // Count only the final physical selection, not superseded
-            // tentative v2.0/v2.1 plans. Improvements are relative to the
-            // guarded v2.2 fallback rather than cumulative realized gain.
-            predictiveChoice=null;
+            objectiveChoice=proposal;
+          }
+        }
+      }
+      if (s.chargeBalance && share) {
+        const proposal=hubs.balancePlan({...view,energySafety:true},group,routes);
+        const m=op.balanceReturn;
+        if (proposal.evaluated) m.evaluated+=proposal.evaluated;
+        if (proposal.accepted) {
+          if (previewReturn(s,group,proposal.routes)) m.guardRejected++;
+          else {
+            routes=proposal.routes;
+            objectiveChoice=predictiveChoice=null;
             if (workloadChoice?.accepted) workloadChoice={...workloadChoice,accepted:false};
             m.accepted++;
             for (const key of ['energySaved','readySaved','tailSaved','arrivalSaved']) m[key]+=proposal[key];
-            log(s,'objectiveReturn',null,{amount:group.length,accepted:true,hubId:group[0].hubId,
+            log(s,'balanceReturn',null,{amount:group.length,accepted:true,hubId:group[0].hubId,
               energySaved:proposal.energySaved,readySaved:proposal.readySaved,
-              tailSaved:proposal.tailSaved,arrivalSaved:proposal.arrivalSaved});
+              tailSaved:proposal.tailSaved,arrivalSaved:proposal.arrivalSaved,
+              loadBefore:proposal.loadBefore,loadAfter:proposal.loadAfter});
             m.last=s.events[s.events.length-1];
           }
         }
+      }
+      if (objectiveChoice) {
+        const proposal=objectiveChoice,m=op.multiReturn;
+        predictiveChoice=null;
+        if (workloadChoice?.accepted) workloadChoice={...workloadChoice,accepted:false};
+        m.accepted++;
+        for (const key of ['energySaved','readySaved','tailSaved','arrivalSaved']) m[key]+=proposal[key];
+        log(s,'objectiveReturn',null,{amount:group.length,accepted:true,hubId:group[0].hubId,
+          energySaved:proposal.energySaved,readySaved:proposal.readySaved,
+          tailSaved:proposal.tailSaved,arrivalSaved:proposal.arrivalSaved});
+        m.last=s.events[s.events.length-1];
       }
       if (predictiveChoice) {
         const m=s.energy.predictive;
@@ -673,6 +695,7 @@
   function advance(s,dt,frames) {
     const op = s.operation;
     parallelMetrics(s,dt);
+    s.energy?.balance?.occupy(dt);
     let changed = false;
     // Complete the current sessions at every site before admitting arrivals.
     if (s.hubs) {
@@ -710,6 +733,7 @@
         .reduce((t,c)=>t==null ? c.loadingUntil : Math.min(t,c.loadingUntil),null);
     } else if (op.loadingUntil !== null && s.time+1e-9 >= op.loadingUntil &&
         (!s.energy || !s.drones.some(d=>d.preflight))) takeOff(s,frames);
+    s.energy?.balance?.sample();
   }
 
   function busy(s) {

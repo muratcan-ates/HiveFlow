@@ -1,6 +1,6 @@
 {
   "name": "hiveflow",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Arı davranışından esinlenen 2B ve 3B afet yardımı simülasyonu",
   "license": "MIT",
   "private": true,
@@ -30,6 +30,7 @@
     "predictive": "node scripts/predictive-sweep.js",
     "fleetplan": "node scripts/fleet-planning-sweep.js",
     "objective": "node scripts/multiobjective-sweep.js",
+    "chargebalance": "node scripts/charge-balance-sweep.js",
     "relay": "node scripts/relay-sweep.js",
     "sweep": "node scripts/sweep.js"
   }

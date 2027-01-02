@@ -557,7 +557,223 @@
     return fallback;
   }
 
-  const api = { create, duration, plan, workloadPlan, predictivePlan, multiObjectivePlan, PAD_PITCH };
+
+  // v2.4: targeted charger-load balancing among complete, guarded return
+  // routes. Unlike the all-crew greedy replacement, preserve every
+  // unchanged pad. A small deterministic search can combine an energy
+  // saving local move with a cross-hive move that relieves a bottleneck.
+  // Do not change a carrier's next-wave supply before all tasks are known
+  // and committed. A forecast is never a real appointment.
+  function balancePlan(s,robots,baseline) {
+    const fallback={routes:baseline,evaluated:0,accepted:false,energySaved:0,readySaved:0,
+      tailSaved:0,arrivalSaved:0,loadBefore:0,loadAfter:0};
+    if (!s.chargeBalance || !s.energy?.project || !s.energy?.outboundForecast ||
+        !baseline || !robots.length || baseline.length!==robots.length || s.mesh?.split ||
+        s.net.blackout || !s.hubs.every(h=>h.online) || s.discovery.wave<s.hubs.length ||
+        s.net.pending || s.net.reservations.size || s.net.requests.size ||
+        s.drones.some(d=>d.queue.length) || s.emergency && s.zones.some(z=>z.id==='A' && z.waiting) ||
+        !robots.every(d=>d.role==='carrier' && d.state==='done' && d.target &&
+          d.cohort!=null && !d.diversionHome && !d.preflight && !d.scoutTopup && !d.rescueTopup)) return fallback;
+    const terminal=s.stats.delivered===s.operation.target ||
+      (s.tasks.length===s.operation.target && !s.zones.some(z=>z.waiting) &&
+        s.tasks.every(t=>['loading','flight','drop','delivered'].includes(t.status)));
+    if (!terminal) return fallback;
+
+    const moving=new Set(robots.map(d=>d.id)),byId=new Map(robots.map(d=>[d.id,d]));
+    if (moving.size!==robots.length) return fallback;
+    const occupied=new Set();
+    for (const d of s.drones) {
+      if (moving.has(d.id) || d.state==='failed') continue;
+      if (d.home) occupied.add(key(d.home));
+      if (d.diversionHome) occupied.add(key(d.diversionHome));
+    }
+    const sites=s.hubs.map(h=>({hub:h,pads:h.pads.filter(p=>!occupied.has(key(p))),
+      known:s.energy.outboundForecast(h).filter(p=>!moving.has(p.id))}));
+    const byHub=new Map(sites.map(site=>[site.hub.id,site]));
+    for (const site of sites) {
+      site.keys=new Set(site.pads.map(key));
+      if (!site.hub.ports || site.known.some(p=>!Number.isFinite(p.arrival) ||
+          !Number.isFinite(p.work) || p.arrival<0 || p.work<0)) return fallback;
+    }
+    const safe={...s,energySafety:true},cache=new Map(),goals=new Map(),shortlists=new Map();
+    function routeInfo(d,pad,hubId) {
+      const k=d.id+':'+key(pad);
+      if (!cache.has(k)) {
+        const flight=quote(s,d,pad);
+        if (!goals.has(key(pad))) goals.set(key(pad),s.energy.goal(pad));
+        const goal=goals.get(key(pad));
+        cache.set(k,reachable(safe,d,pad) && Number.isFinite(flight.seconds) &&
+          Number.isFinite(flight.cost) && Number.isFinite(goal) ?
+          {id:d.id,robot:d,pad,hubId,arrival:flight.seconds,cost:flight.cost,
+            work:chargeDuration(goal-d.battery+flight.cost,s.operation.rate)} : null);
+      }
+      return cache.get(k);
+    }
+    const toRoutes=items=>items.map(a=>({robotId:a.id,hubId:a.hubId,home:{x:a.pad.x,y:a.pad.y}}))
+      .sort((a,b)=>a.robotId-b.robotId);
+    const signature=items=>items.map(a=>a.id+':'+a.hubId+':'+key(a.pad)).join(';');
+    const ids=new Set(),pads=new Set(),base=[];
+    for (const r of baseline) {
+      const d=byId.get(r.robotId),site=byHub.get(r.hubId),k=key(r.home);
+      if (!d || !site?.keys.has(k) || ids.has(d.id) || pads.has(k)) return fallback;
+      const a=routeInfo(d,r.home,r.hubId);
+      if (!a) return fallback;
+      base.push(a);ids.add(d.id);pads.add(k);
+    }
+    base.sort((a,b)=>a.id-b.id);
+    const baseEnergy=base.reduce((sum,a)=>sum+a.cost,0);
+    const baseArrival=Math.max(...base.map(a=>a.arrival));
+    const finite=o=>Object.values(o).every(Number.isFinite);
+
+    // For both nominal calendars compare also two deterministic perturbed
+    // ETA / work calendars with known outbound deliveries. A dual forecast
+    // without outbound prevents a speculative arrival alone from accepting
+    // a new route. Charge has one physical owner; forecast IDs are unique.
+    function estimate(items) {
+      const energy=items.reduce((sum,a)=>sum+a.cost,0);
+      const arrival=Math.max(...items.map(a=>a.arrival));
+      const forecasts=[];
+      for (const [includeKnown,stress] of [[false,0],[true,0],[true,1],[true,2]]) {
+        const bySite=[],doneById=new Map();
+        let ready=0;
+        for (const site of sites) {
+          const proposals=items.filter(a=>a.hubId===site.hub.id).map(({id,arrival,work})=>({id,arrival,work}));
+          const q=s.energy.project(site.hub,moving,site.hub.queue,
+            includeKnown ? [...proposals,...site.known] : proposals,stress);
+          const latest=Math.max(0,...q.free,...q.done.values(),...proposals.map(p=>p.arrival));
+          bySite.push(latest);
+          for (const [id,t] of q.done) {ready+=t;doneById.set(id,t);}
+        }
+        const tail=Math.max(arrival,...bySite),spread=Math.max(...bySite)-Math.min(...bySite);
+        if (!finite({tail,ready,spread,energy,arrival})) return null;
+        forecasts.push({energy,arrival,ready,tail,spread,bySite,doneById});
+      }
+      return forecasts;
+    }
+    const before=estimate(base);
+    if (!before) return fallback;
+    const spreadBefore=Math.max(...before.map(q=>q.spread));
+    // If the predicted hives are already evenly loaded, leave the older
+    // multi-objective selection alone. Threshold is a simulation second,
+    // independent of seed, fleet size or the specific hive identity.
+    if (spreadBefore<1) return fallback;
+    fallback.loadBefore=fallback.loadAfter=spreadBefore;
+    const gains=(from,to)=>Object.fromEntries(['energy','ready','tail','arrival','spread'].map(k=>
+      [k+'Saved',Math.min(...to.map((q,i)=>from[i][k]-q[k]))]));
+    function eligible(g) {
+      return Object.values(g).every(v=>Number.isFinite(v)&&v>=-1e-8) &&
+        g.tailSaved>=1/30-1e-8 && g.spreadSaved>=1/30-1e-8;
+    }
+
+    function alternatives(d,site,used) {
+      const k=d.id+':'+site.hub.id;
+      // Cache geometric ranks, filtering each time against tentative
+      // claims; only a few free pads receive an exact route quote.
+      if (!shortlists.has(k)) {
+        const near=site.pads.map(p=>({p,dist:(d.x-p.x)**2+(d.y-p.y)**2}));
+        near.sort((a,b)=>a.dist-b.dist || a.p.x-b.p.x || a.p.y-b.p.y);
+        shortlists.set(k,near.map(x=>x.p));
+      }
+      const choices=shortlists.get(k).filter(p=>!used.has(key(p))).slice(0,5)
+        .map(p=>routeInfo(d,p,site.hub.id)).filter(Boolean);
+      // A shorter charge demand and a low route energy are different
+      // criteria, so keep both contenders if they differ.
+      const out=[];
+      for (const cmp of [(a,b)=>a.arrival+a.work-b.arrival-b.work || a.cost-b.cost,
+        (a,b)=>a.cost-b.cost || a.work-b.work || a.arrival-b.arrival]) {
+        const v=choices.slice().sort(cmp)[0];
+        if (v&&!out.includes(v)) out.push(v);
+      }
+      return out;
+    }
+    function stateScore(q) {
+      return [Math.max(...q.map(x=>x.tail)),Math.max(...q.map(x=>x.spread)),
+        q[1].ready,q[1].energy,q[1].arrival];
+    }
+    const compareScore=(a,b)=>{
+      for (let i=0;i<a.length;i++) if (Math.abs(a[i]-b[i])>1e-8) return a[i]-b[i];
+      return 0;
+    };
+    const seen=new Set([signature(base)]);
+    let frontier=[{items:base,q:before,score:stateScore(before),moved:false}];
+    let best=null;
+    // Two small beams, three moves each, cap total fully compared plans to
+    // 48. This avoids combinatorial search on large terminal cohorts. An
+    // intermediate move is not accepted/committed; allow it to combine
+    // with a subsequent saving move while final metrics remain strict.
+    const limit=48, beamWidth=2,depthLimit=3;
+    for (let depth=0;depth<depthLimit&&frontier.length&&fallback.evaluated<limit;depth++) {
+      const next=[];
+      for (const node of frontier) {
+        const used=new Set(node.items.map(a=>key(a.pad)));
+        const q=node.q[1],critical=Math.max(...q.bySite);
+        const order=node.items.map((a,i)=>({a,i,tail:q.bySite[sites.findIndex(site=>site.hub.id===a.hubId)],
+          done:q.doneById.get(a.id)??a.arrival})).sort((a,b)=>
+          b.tail-a.tail || b.done-a.done || b.a.work-a.a.work || a.a.id-b.a.id);
+        // Reserve a few candidates from all hives for compensating local
+        // energy improvements, but prioritize the near-critical hive(s).
+        const criticalRows=order.filter(x=>x.tail>=critical-2).slice(0,8);
+        const localRows=sites.flatMap(site=>order.filter(x=>x.a.hubId===site.hub.id).slice(0,2));
+        const selected=[...new Map([...criticalRows,...localRows].map(x=>[x.a.id,x])).values()];
+        const proposals=[];
+        for (const {a,i,tail,done} of selected) {
+          const others=new Set(used);
+          others.delete(key(a.pad));
+          for (const site of sites) {
+            const hiveTail=q.bySite[sites.indexOf(site)];
+            if (site.hub.id!==a.hubId && hiveTail>tail-1) continue;
+            for (const b of alternatives(a.robot,site,others)) {
+              if (key(b.pad)===key(a.pad) || b.arrival>baseArrival+1e-8) continue;
+              const energy=q.energy+b.cost-a.cost;
+              // Intermediates may borrow only a small local margin for a
+              // compensating move. Final acceptance never spends it.
+              if (energy>baseEnergy+2+1e-8) continue;
+              const items=node.items.slice();items[i]=b;
+              const sig=signature(items);
+              if (seen.has(sig)) continue;
+              seen.add(sig);
+              // Prioritize relieving the longest queue, then affordable
+              // near-ready work; do not schedule from this rough score.
+              const isMove=b.hubId!==a.hubId;
+              const rough=(isMove ? Math.min(tail-hiveTail,a.work) : 0) +
+                .2*(a.arrival+a.work-b.arrival-b.work)+.1*(a.cost-b.cost)+.01*done;
+              proposals.push({items,moved:items.some((r,i)=>r.hubId!==base[i].hubId),rough,sig});
+            }
+          }
+        }
+        proposals.sort((a,b)=>b.rough-a.rough || (a.sig<b.sig?-1:1));
+        // Keep a few same-hive choices with energy gains to fund a
+        // compensating cross-hive move in the next beam depth.
+        const ranked=[...proposals.slice(0,6),...proposals.filter(p=>!p.moved).slice(0,2)];
+        for (const p of new Set(ranked)) {
+          if (fallback.evaluated>=limit) break;
+          const forecast=estimate(p.items);
+          fallback.evaluated++;
+          if (!forecast) continue;
+          const g=gains(before,forecast);
+          // Require a real hive change, not only a pad improvement.
+          if (p.moved && eligible(g)) {
+            const score=stateScore(forecast);
+            if (!best || compareScore(score,best.score)<0) best={items:p.items,g,score,forecast};
+          }
+          // Intermediate search states only, with bounded headroom and
+          // no loss of landing or terminal tail versus the original plan.
+          if (g.tailSaved>=-1/30-1e-8 && g.arrivalSaved>=-1e-8 &&
+              g.energySaved>=-2-1e-8) next.push({items:p.items,q:forecast,moved:p.moved,score:stateScore(forecast)});
+        }
+      }
+      next.sort((a,b)=>compareScore(a.score,b.score));
+      frontier=next.slice(0,beamWidth);
+    }
+    if (!best) return fallback;
+    const g=best.g;
+    return {routes:toRoutes(best.items),evaluated:fallback.evaluated,accepted:true,
+      energySaved:Math.max(0,g.energySaved),readySaved:Math.max(0,g.readySaved),
+      tailSaved:Math.max(0,g.tailSaved),arrivalSaved:Math.max(0,g.arrivalSaved),
+      loadBefore:spreadBefore,loadAfter:Math.max(...best.forecast.map(q=>q.spread))};
+  }
+
+  const api = { create, duration, plan, workloadPlan, predictivePlan, multiObjectivePlan, balancePlan, PAD_PITCH };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else globalThis.HiveHubs = api;
 })();

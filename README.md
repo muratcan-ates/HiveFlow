@@ -6,6 +6,23 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında hem tek düzlemde hem üç irtifa katmanında uçuşları gösteriyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 2.4 · Dinamik şarj yükü dengeleme
+
+Kovan başına gerçek port meşguliyeti, bekleyen şarj işi ve bilinen dönüşlerle öngörülen hazır olma süresi ayrı izlenir. Son görev ve son dönüşlerde nominal/stres tahminleri güvenli alternatifleri karşılaştırır. Beş alternatif sabit port dağılımı denendi; sağlık teslimleri veya hazır bitiş kötüleştiği için fiziksel dağılım korunur.
+
+| Robot · tohum / koşul | 2.3 hazır (sn) | 2.4 hazır (sn) | Tüketim farkı (pil puanı) |
+|---|---:|---:|---:|
+| 36 · 4 / kesinti | 297,10 | 297,10 | 0,00 |
+| 36 · 17 / %50 kayıp | 291,23 | 291,23 | 0,00 |
+| 36 · 42 / elle kesintisiz | 285,63 | 285,63 | 0,00 |
+| 500 · 42 / kesinti | 565,87 | 565,40 | -18,70 |
+| 1.000 · 17 / %50 kayıp | 614,53 | 613,00 | -1,14 |
+| 1.000 · 42 / kesinti | 615,20 | 615,20 | 0,00 |
+
+Altı koşuda 3.300 kapsül teslim edildi ve taşıyıcılar döndü; son sağlık/son teslim değişmedi. 500 robotta 0,47 sn, 1.000 robot/%50 kayıpta 1,53 sn iyileşme; standart 1.000 robottaki 615,20 sn değişmedi. Hedef 600 sn henüz sağlanmadı. 370 test geçti. Yeni mod varsayılan kapalı.
+
+**Arıza deneyi → Dinamik şarj yükü → Başlat.** Görevler paneli, olaylar ve CSV'de ölçümler ve tahminler. `npm run chargebalance` veya `node scripts/charge-balance-sweep.js 1000 both 17 stress`. [Darboğaz analizi, algoritma ve deneyler](docs/sarj-yuku-dengeleme.md)
+
 ## 2.3 · Çok hedefli son aşama optimizasyonu
 
 İsteğe bağlı kural son görev grubunu, dönüş ve şarj sırasını nominal ve ek gecikme tahminlerine göre karşılaştırır. İlk geniş kapsamlı deneyde teslimat gecikmeleri görüldüğünden yeni seçimler son aşamaya sınırlandı. Gerçek rota, pil, görev kimliği ve şarj denetimleri değişmez.

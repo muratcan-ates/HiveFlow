@@ -23,11 +23,43 @@
       e.project=project;
     }
     if (s.adaptiveFleet) e.outboundForecast=outboundForecast;
+    if (s.chargeBalance) e.balance={samples:0,peak:0,
+      byHive:s.hubs.map(h=>({id:h.id,peakWork:0,peakQueue:0,busySeconds:0,idleSeconds:0,work:0,ready:null})),
+      last:null,occupy,sample};
     if (s.multiObjective) e.multiQueue={evaluated:0,accepted:0,tailSaved:0,readySaved:0,robustSaved:0,last:null};
     function log(type,id,fields) {
       const event={type,time:s.time,robotId:id,from:null,taskId:null,target:null,bids:0,...fields};
       s.events.push(event);
       return event;
+    }
+
+    // Physical online port occupancy is integrated on simulation ticks.
+    // Snapshot forecasts are read-only and sampled on integer seconds;
+    // no charging capacity, robot state, radio packet or forecast changes.
+    function occupy(dt) {
+      for (const h of s.hubs) {
+        if (!h.online) continue;
+        const m=e.balance.byHive[h.id-1];
+        m.busySeconds+=h.docks.length*dt;
+        m.idleSeconds+=(h.ports-h.docks.length)*dt;
+      }
+    }
+    function sample(force=false) {
+      const b=e.balance,tick=Math.round(s.time*30);
+      if ((!force && tick%30) || b.last?.time===s.time) return;
+      b.samples++;
+      let peak=0,hiveId=null;
+      for (const h of s.hubs) {
+        const m=b.byHive[h.id-1];
+        m.work=[...h.docks,...h.queue].reduce((n,id)=>n+duration(robot(id).chargeGoal-robot(id).battery,rate),0);
+        m.peakWork=Math.max(m.peakWork,m.work);
+        m.peakQueue=Math.max(m.peakQueue,h.queue.length);
+        const load=m.work/h.ports;
+        if (load>peak) {peak=load;hiveId=h.id;}
+        m.ready=h.online&&!s.mesh?.split&&!s.net.blackout ? Math.max(0,...project(h,undefined,h.queue,outboundForecast(h)).free) : null;
+      }
+      b.peak=Math.max(b.peak,peak);
+      b.last={time:s.time,hiveId,workPerPort:peak};
     }
 
     // A standby carrier knows the map, not the unrevealed demand. Set a
@@ -335,6 +367,7 @@
     // Hypothetical continuation under the same fixed capacity. No energy
     // is credited to a robot and the mission clock stops at actual readiness.
     function finish() {
+      if (e.balance) sample(true);
       if (s.stranded) {
         for (const id of seats.keys()) cancel(id);
         return;
