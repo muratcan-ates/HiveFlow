@@ -98,6 +98,7 @@
         options.parallel = options.chargingPolicy === 'mission' && $('parallel').checked;
         options.dynamicCapacity = options.parallel && $('dynamicCapacity').checked;
         options.predictiveCharging = options.dynamicCapacity && $('predictiveCharging').checked;
+        options.adaptiveFleet = options.predictiveCharging && options.dispatch==='adaptive' && $('adaptiveFleet').checked;
       }
       if (options.coordination === 'local') {
         options.peerRange = Number($('peerRange').value);
@@ -150,6 +151,7 @@
     $('parallel').checked = Boolean(plan.parallel);
     $('dynamicCapacity').checked = Boolean(plan.dynamicCapacity);
     $('predictiveCharging').checked = Boolean(plan.predictiveCharging);
+    $('adaptiveFleet').checked = Boolean(plan.adaptiveFleet);
     $('autoFail').checked = plan.autoFail;
     $('autoBlackout').checked = plan.autoOutage;
     $('autoSurge').checked = plan.autoSurge;
@@ -165,12 +167,13 @@
       previousPlan ??= settings();
       const economy = ['economy','leadership','election'].includes(drill);
       const local = economy || ['neighbors','silence','regroup'].includes(drill);
-      applyPlan(['energy','parallel','dynamic','predictive'].includes(drill) ? {
+      applyPlan(['energy','parallel','dynamic','predictive','fleetplan'].includes(drill) ? {
         count:36, mode:'density', policy:'fairDance', power:'mixed',target:100,ports:3,
         environment:'wind',altitude:'layers',coordination:'local',channel:'adaptive',
         radioPower:true,seed:4,subswarm:true,elections:true,hiveMode:'smart',
         dispatch:'adaptive',chargingPolicy:'mission',emergency:true,parallel:drill!=='energy',
-        dynamicCapacity:drill==='dynamic'||drill==='predictive',predictiveCharging:drill==='predictive',
+        dynamicCapacity:['dynamic','predictive','fleetplan'].includes(drill),
+        predictiveCharging:['predictive','fleetplan'].includes(drill),adaptiveFleet:drill==='fleetplan',
         autoFail:false,autoOutage:true,autoSurge:true,
       } : local || ['hub','partition','weather','altitude'].includes(drill) ? {
         count:36, mode:'density', policy:'fairDance', power:'mixed', target:100, ports:12,
@@ -294,6 +297,13 @@
         'Taban pay ' + e.base + ' · Ayrılan ' + e.amount + ' · Pay üstü ' + e.borrowed];
       case 'workloadMove': return [unit(e.robotId) + ' dönüş planında farklı kovana yönlendirildi',
         route + (e.adaptive ? ' · Uyarlı plan' : ' · Normal plan')];
+      case 'fleetCapacity': return ['Öngörülü filo kapasitesi · ' + (e.borrowFrom!=null ? 'K'+e.borrowFrom+' → ' : '') + hub + ' · ' + e.wave + '. dalga',
+        'Önceki sınır ' + e.base + ' · Yeni sınır ' + e.limit + ' · Ayrılan ' + e.amount +
+        ' · Tahmini hazır olma ufku ' + chargeTime(e.beforeReady) + ' → ' + chargeTime(e.afterReady) +
+        ' · Fark ' + chargeTime(e.forecastSaved)];
+      case 'fleetDispatch': return ['Öngörülü filo görevi · ' + (e.hubId == null ? 'Kovanlar' : hub) + ' · ' + e.wave + '. dalga',
+        e.amount + ' taşıyıcı · Tahmini en geç hazır olma ' + chargeTime(e.beforeReady) + ' → ' +
+        chargeTime(e.afterReady) + ' · Tahmini pil ' + decimal(e.beforeEnergy) + ' → ' + decimal(e.afterEnergy) + ' puan'];
       case 'predictiveDispatch': return ['Öngörülü görev planı · ' + (e.hubId == null ? 'Kovanlar' : hub) + ' · ' + e.wave + '. dalga',
         e.amount + ' taşıyıcı · Tahmini en geç hazır olma ' + chargeTime(e.beforeReady) + ' → ' +
         chargeTime(e.afterReady) + ' · Tahmini pil ' + decimal(e.beforeEnergy) + ' → ' + decimal(e.afterEnergy) + ' puan'];
@@ -552,11 +562,17 @@
   function watchStatus() {
     const { pending, reservations } = s.net;
     if (s.stranded) return [strandedTitle(s.endReason), 'Ayrıntılar için Görevler ekranını aç.'];
-    if (['parallel','dynamic','predictive'].includes(s.drill) && !s.mesh?.split && !s.net.blackout && !s.hubs.some(h=>!h.online) && !pending) {
+    if (['parallel','dynamic','predictive','fleetplan'].includes(s.drill) && !s.mesh?.split && !s.net.blackout && !s.hubs.some(h=>!h.online) && !pending) {
       const p=s.operation.parallel;
       if (s.finished) return ['Göreve hazır · ' + chargeTime(s.time),s.predictiveCharging && s.operation.lastDelivery != null ?
         'Son teslimden hazır bitişe ' + chargeTime(s.time-s.operation.lastDelivery) :
         p.completed + ' dalga kapandı · ' + chargeTime(p.overlapSeconds) + ' örtüşen dalga süresi'];
+      if (s.adaptiveFleet) {
+        const a=s.discovery.fleet, d=s.operation.dispatch?.fleet;
+        return [s.time ? p.cohorts.size + '/3 açık kovan dalgası' : 'Öngörülü filo planı deneyi',
+          s.time ? 'Seçilen kapasite ' + packetCount(a?.accepted ?? 0) + ' · Seçilen görev ' +
+            packetCount(d?.accepted ?? 0) : 'Kalkış öncesi tahmini şarj yükü karşılaştırılır.'];
+      }
       if (s.predictiveCharging) {
         const e=s.energy.predictive, d=s.operation.dispatch?.predictive;
         return [s.time ? p.cohorts.size + '/3 açık kovan dalgası' : 'Öngörülü şarj deneyi',
@@ -1124,6 +1140,12 @@
         text('predictiveLive','Öngörü · ' + packetCount(p?.accepted ?? 0) + ' dönüş, ' +
           packetCount(d?.accepted ?? 0) + ' görev planı seçildi');
       }
+      if (s.adaptiveFleet) {
+        const a=s.discovery.fleet,d=dispatch?.fleet;
+        text('fleetPlanLive', 'Filo planı · ' + packetCount(a?.accepted ?? 0) + ' kapasite, ' +
+          packetCount(d?.accepted ?? 0) + ' görev seçildi' +
+          (s.mesh?.split || s.net.blackout ? ' · Yerel/mevcut plan' : ''));
+      }
     }
     text('reloads',reloads);
     $('inQueue').classList.toggle('busy',queue.length > 0);
@@ -1380,6 +1402,15 @@
     'son_ongorulu_gorev_yeni_hazirlik_sn','son_ongorulu_gorev_onceki_pil_puan','son_ongorulu_gorev_yeni_pil_puan',
     'ongorulu_erken_donus_grubu','ongorulu_erken_donus_robotu','ongorulu_erken_donus_reddi',
     'gercek_son_teslim_hazir_bitis_sn'];
+  const fleetPlanColumns = ['ongorulu_filo','filo_kapasite_incelenen','filo_kapasite_secilen',
+    'filo_kapasite_ongorulen_kazanc_toplam_sn','K1_filo_kapasite_secilen','K2_filo_kapasite_secilen','K3_filo_kapasite_secilen',
+    'son_filo_kapasite_kovan','son_filo_kapasite_dalga','son_filo_kapasite_taban','son_filo_kapasite_sinir',
+    'son_filo_kapasite_ayrilan','son_filo_kapasite_onceki_hazirlik_sn','son_filo_kapasite_yeni_hazirlik_sn',
+    'son_filo_kapasite_ongorulen_kazanc_sn','filo_gorev_incelenen','filo_gorev_secilen',
+    'filo_gorev_ongorulen_hazirlik_kazanci_toplam_sn','filo_gorev_ongorulen_pil_kazanci_puan',
+    'son_filo_gorev_kovan','son_filo_gorev_dalga','son_filo_gorev_tasiyici',
+    'son_filo_gorev_onceki_hazirlik_sn','son_filo_gorev_yeni_hazirlik_sn',
+    'son_filo_gorev_onceki_pil_puan','son_filo_gorev_yeni_pil_puan'];
   const priorityColumns = ['acil_oncelik','A_rapor','A_bekleme','A_gorevde','A_teslim',
     'A_ilk_teslim_sn','A_son_teslim_sn','A_ilk_5_dk','oncelikli_dalga','korunan_secim'];
   function sampleRow() {
@@ -1517,6 +1548,17 @@
         r?.batches ?? 0,r?.robots ?? 0,r?.rejected ?? 0,
         s.finished && !s.stranded && s.operation.lastDelivery!=null ? decimal(s.time-s.operation.lastDelivery) : '');
     }
+    if (s.adaptiveFleet) {
+      const a=s.discovery.fleet,d=s.operation.dispatch?.fleet,l=a?.last,m=d?.last;
+      const f=n=>Number.isFinite(n) ? decimal(n) : '';
+      row.push('evet',a?.evaluated ?? 0,a?.accepted ?? 0,f(a?.forecastSaved),
+        ...[1,2,3].map(id=>a?.byHive[id-1] ?? 0),
+        l?.hubId ?? '',l?.wave ?? '',l?.base ?? '',l?.limit ?? '',l?.amount ?? '',
+        f(l?.beforeReady),f(l?.afterReady),f(l?.forecastSaved),
+        d?.evaluated ?? '',d?.accepted ?? '',f(d?.readySaved),f(d?.energySaved),
+        m?.hubId ?? '',m?.wave ?? '',m?.amount ?? '',f(m?.beforeReady),f(m?.afterReady),
+        f(m?.beforeEnergy),f(m?.afterEnergy));
+    }
     if (s.mesh) {
       const m = s.mesh;
       row.push(m.split ? 'evet' : 'hayır',m.epoch,m.merges,m.merged,m.pending,m.localAssigned,m.localDelivered,
@@ -1598,6 +1640,9 @@
     const dynamic=parallel && $('dynamicCapacity').checked;
     $('predictiveOption').hidden=!dynamic;
     if (!dynamic) $('predictiveCharging').checked=false;
+    const fleetPlan=dynamic && $('predictiveCharging').checked && $('dispatch').value==='adaptive';
+    $('fleetPlanOption').hidden=!fleetPlan;
+    if (!fleetPlan) $('adaptiveFleet').checked=false;
     s = HiveEngine.create(settings());
     for (const id of ['dispatchLive','dispatchReport','dispatchFilter']) $(id).hidden = !s.operation?.dispatch;
     for (const id of ['energyLive','energyReport','energyFilter']) $(id).hidden=!s.energy;
@@ -1605,6 +1650,7 @@
     for (const id of ['parallelLive','parallelReport','parallelFilter']) $(id).hidden=!s.operation?.parallel;
     for (const id of ['dynamicLive','dynamicReport','dynamicFilter']) $(id).hidden=!s.dynamicCapacity;
     for (const id of ['predictiveLive','predictiveReport','predictiveFilter']) $(id).hidden=!s.predictiveCharging;
+    for (const id of ['fleetPlanLive','fleetPlanReport','fleetPlanFilter']) $(id).hidden=!s.adaptiveFleet;
     $('fleetHint').hidden = largeFleet && count <= 100 && !s.parallel;
     text('fleetHint',s.parallel ? 'Kovan dalgalarının toplam taşıyıcı sınırı ' + s.discovery.waveSize + '.' :
       largeFleet ? 'Her dalgada en fazla ' + s.discovery.waveSize + ' taşıyıcı kalkar.' :
@@ -1658,7 +1704,7 @@
     record();
     clearTip();
     syncControls();
-    text('summary',s.predictiveCharging ? 'Dönüş ve görev planlarında tahmini hazır olma süresi ile pil maliyeti birlikte değerlendirilir. Güvenli uçuş denetimi sürer.' : s.dynamicCapacity ? 'Kovanlar görev yüküne ve hazır taşıyıcılara göre ortak kapasiteyi paylaşır. Güvenli uçuş denetimi sürer.' : s.parallel ? 'Kovanlar kendi dalgalarını bağımsız hazırlar. Uçuşlar ortak güvenlik ve kapasite denetiminden geçer.' :
+    text('summary',s.adaptiveFleet ? 'Kalkış öncesinde bilinen talep ve tahmini şarj yüküyle seçenekler karşılaştırılır. Güvenli uçuş ve ortak kapasite denetimi sürer.' : s.predictiveCharging ? 'Dönüş ve görev planlarında tahmini hazır olma süresi ile pil maliyeti birlikte değerlendirilir. Güvenli uçuş denetimi sürer.' : s.dynamicCapacity ? 'Kovanlar görev yüküne ve hazır taşıyıcılara göre ortak kapasiteyi paylaşır. Güvenli uçuş denetimi sürer.' : s.parallel ? 'Kovanlar kendi dalgalarını bağımsız hazırlar. Uçuşlar ortak güvenlik ve kapasite denetiminden geçer.' :
       s.peers ? 'Yakın robotlar uçuş planlarını paylaşır. Merkez, tüm planları çakışmalara karşı kontrol eder.' : s.hubs ? 'Kesintide her kovan kendi görevlerini yönetir. ' +
       (s.hiveMode === 'smart' ? 'Dönüşte yol ve şarj süresi birlikte değerlendirilir.' :
         'Taşıyıcı ulaşabileceği en yakın açık kovana döner.') : descriptions[s.scenario]);
@@ -1801,7 +1847,7 @@
     editPlan();
   });
   for (const id of ['autoFail','autoBlackout','battery','target','ports','hiveMode','coordination','peerRange',
-    'radioPower','subswarm','elections','dispatch','chargingPolicy','emergency','parallel','dynamicCapacity','predictiveCharging','delayMs','loss','seed','policy','autoSurge']) {
+    'radioPower','subswarm','elections','dispatch','chargingPolicy','emergency','parallel','dynamicCapacity','predictiveCharging','adaptiveFleet','delayMs','loss','seed','policy','autoSurge']) {
     $(id).addEventListener('change',editPlan);
   }
   for (const button of $$('[data-need]')) button.addEventListener('click', () => {
@@ -2034,6 +2080,34 @@
       (tail==null ? ' (operasyon tamamlanınca hesaplanır).' : '.'));
   }
 
+  function fleetPlanReport() {
+    if (!s.adaptiveFleet) return;
+    const a=s.discovery.fleet,d=s.operation.dispatch?.fleet,lastCapacity=a?.last,lastDispatch=d?.last;
+    const n=value=>packetCount(value ?? 0),f=value=>decimal(value ?? 0);
+    const unavailable=s.mesh?.split || s.net.blackout;
+    text('fleetPlanSummary','Kapasite ve görev sayıları seçilen / incelenen biçimindedir. ' +
+      (unavailable ? 'Bağlantı kesik; mevcut veya yerel plan korunuyor.' :
+        s.hubs.some(h=>!h.online) ? 'Kovan kapalı; mevcut plan korunuyor.' :
+        'Tahmin uygun alternatif göstermediğinde mevcut plan korunur.'));
+    text('fleetPlanCapacity',n(a?.accepted)+'/'+n(a?.evaluated));
+    text('fleetPlanDispatch',n(d?.accepted)+'/'+n(d?.evaluated));
+    text('fleetPlanLimit',n(s.discovery.waveSize));
+    text('fleetPlanEstimates','Karar tahminlerinin toplamı · Kapasite '+f(a?.forecastSaved)+
+      ' sn · Görev hazır olma '+f(d?.readySaved)+' sn · Görev pili '+f(d?.energySaved)+' puan.');
+    text('fleetPlanHiveCounts','Seçilen kapasite kararları · '+[1,2,3].map(id=>'K'+id+' '+n(a?.byHive[id-1])).join(' · '));
+    text('fleetPlanLastCapacity',lastCapacity ?
+      'Son kapasite kararı · '+eventText({...lastCapacity,type:'fleetCapacity'}).join(' · ') :
+      'Henüz alternatif kapasite seçilmedi.');
+    text('fleetPlanLastDispatch',lastDispatch ?
+      'Son görev kararı · '+eventText({...lastDispatch,type:'fleetDispatch'}).join(' · ') :
+      'Henüz alternatif görev planı seçilmedi.');
+    const done=s.finished && !s.stranded && s.operation.lastDelivery!=null;
+    text('fleetPlanActual','Gerçek ölçüm · '+(done ? 'Son teslim ' : 'Şu ana kadarki son teslim ')+chargeTime(s.operation.lastDelivery)+
+      ' · Göreve hazır bitiş '+chargeTime(done ? s.time : null)+
+      ' · Teslim sonrası '+chargeTime(done ? s.time-s.operation.lastDelivery : null)+
+      (done ? '.' : ' (operasyon tamamlanınca ölçülür).'));
+  }
+
   function energyReport() {
     const e=s.energy;
     if (!e) return;
@@ -2116,6 +2190,7 @@
       parallelReport();
       dynamicReport();
       predictiveReport();
+      fleetPlanReport();
       energyReport();
       const lastHome = watch.lastHome;
       const complete = s.finished && !s.stranded;
@@ -2300,7 +2375,8 @@
   const chargeEvents = new Set(['chargeBooked','chargeCancelled','chargeResumed','charged','charging','waiting']);
   const dynamicEvents = new Set(['capacityShare','workloadMove']);
   const predictiveEvents = new Set(['predictiveDispatch','predictiveReturn','chargeQueueOptimized','earlyReturn']);
-  const hubEvents = new Set([...hubChanges,...chargeEvents,...dynamicEvents,...predictiveEvents,'dispatchShare','returnPlan','returning','home','waiting','charging','chargeResumed','charged','loading']);
+  const fleetPlanEvents = new Set(['fleetCapacity','fleetDispatch']);
+  const hubEvents = new Set([...hubChanges,...chargeEvents,...dynamicEvents,...predictiveEvents,...fleetPlanEvents,'dispatchShare','returnPlan','returning','home','waiting','charging','chargeResumed','charged','loading']);
   const rescueEvents = new Set(['failed','skippedFailure','pending','handover','pickup','recovered',
     'replacement','resumed','stranded']);
   const eventLimit = 40, taskLimit = 100;
@@ -2346,6 +2422,7 @@
       if (group === 'peerSafety') return peerSafety.has(e.type);
       if (group === 'groups') return groupEvents.has(e.type);
       if (group === 'elections') return Boolean(electionLabels[e.type]);
+      if (group === 'fleetplan') return fleetPlanEvents.has(e.type);
       if (group === 'predictive') return predictiveEvents.has(e.type);
       if (group === 'dynamic') return dynamicEvents.has(e.type);
       if (group === 'parallel') return ['wave','loading','cohortComplete'].includes(e.type) && e.hubId!=null;
@@ -2401,7 +2478,7 @@
     text('ledgerStats',clock(s.time) + ' · ' + s.stats.delivered + '/' + (objective() || '—') +
       ' teslim · ' + s.stats.handovers + ' ' + action +
       (s.discovery ? '' : ' · İlk dağıtımda ' + initialBids + ' teklif'));
-    $('eventGroup').value = s.predictiveCharging ? 'predictive' : s.dynamicCapacity ? 'dynamic' : s.parallel ? 'parallel' : s.energy ? 'energy' : s.groups ? (s.groups.failovers ? 'groupFailover' : s.election ? 'elections' : s.groups.changes ? 'groupLeader' : 'groups') :
+    $('eventGroup').value = s.adaptiveFleet ? 'fleetplan' : s.predictiveCharging ? 'predictive' : s.dynamicCapacity ? 'dynamic' : s.parallel ? 'parallel' : s.energy ? 'energy' : s.groups ? (s.groups.failovers ? 'groupFailover' : s.election ? 'elections' : s.groups.changes ? 'groupLeader' : 'groups') :
       s.peers?.channel?.adaptive?.switches ? 'peerSwitch' :
       usesRelay() && s.peers.channel.usedRelay ? 'peerRelay' :
       s.peers ? 'peers' : s.airspace ? 'air' : meshActive() ? 'mesh' : s.drill === 'hub' ? 'switches' :
@@ -2522,6 +2599,7 @@
       (s.operation?.parallel ? ';' + parallelColumns.join(';') : '') +
       (s.dynamicCapacity ? ';' + dynamicColumns.join(';') : '') +
       (s.predictiveCharging ? ';' + predictiveColumns.join(';') : '') +
+      (s.adaptiveFleet ? ';' + fleetPlanColumns.join(';') : '') +
       (meshActive() ? ';' + meshColumns.join(';') : '');
     const lines = samples.slice();
     if (lines.at(-1)[3] !== decimal(s.time)) lines.push(sampleRow());
@@ -2543,6 +2621,7 @@
       (s.operation?.parallel ? '-parallel' : '') +
       (s.dynamicCapacity && s.drill!=='dynamic' ? '-dynamic' : '') +
       (s.predictiveCharging && s.drill!=='predictive' ? '-predictive' : '') +
+      (s.adaptiveFleet && s.drill!=='fleetplan' ? '-fleetplan' : '') +
       (s.hubs ? '-' + s.hiveMode : '') + (s.operation && s.drill !== 'none' ? '-' + s.drill : '') +
       (meshActive() && !mergeTime() ? '-partition' : '') + '.csv';
     link.click();

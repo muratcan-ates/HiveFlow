@@ -10,10 +10,11 @@
   const HZ=30,LOAD_TIME=2,EPS=1e-8;
   const chargeTime=(points,rate)=>Math.max(0,Math.ceil(points*HZ/rate-1e-9))/HZ;
 
-  function attach(op,predictive=false) {
+  function attach(op,predictive=false,adaptiveFleet=false) {
     op.dispatch = {waves:0,adjusted:0,lastSize:0,peak:0,unique:0,
       reason:null,shared:0,lastShare:null};
     if (predictive) op.dispatch.predictive={evaluated:0,accepted:0,readySaved:0,energySaved:0,last:null};
+    if (adaptiveFleet) op.dispatch.fleet={evaluated:0,accepted:0,readySaved:0,energySaved:0,last:null};
   }
 
   // Use the original first departure while the initial reports settle.
@@ -176,6 +177,167 @@
     return candidate;
   }
 
+  // Exact cohort projection including existing docks/queue, inbound
+  // appointments, and the expected returns of already assigned outbound
+  // carriers. Preflight is a separate charging job at time zero, not
+  // incorrectly appended after every future arrival. No live seats change.
+  function fleetForecast(s,offers,known) {
+    const rate=s.operation.rate;
+    const entries=offers.map(o=>{
+      const d=s.drones[o.robotId-1],task=s.tasks[o.taskId-1];
+      return {d,task,required:s.energy.required(d,task.slot)};
+    }).sort((a,b)=>a.d.id-b.d.id);
+    const ledgers=[...known.values()].map(({hub,outbound})=>({hub,outbound,pre:[],returns:[]}));
+    const find=id=>ledgers.find(x=>x.hub.id===id);
+    for (const e of entries) {
+      const {d,required}=e, l=find(d.hubId);
+      if (!l || !Number.isFinite(required)) return null;
+      const work=chargeTime(required-d.battery,rate);
+      if (work>0) l.pre.push({id:d.id,arrival:0,work});
+      e.departure=Math.max(d.battery,required);
+    }
+    let preflight=LOAD_TIME;
+    for (const l of ledgers) {
+      if (!l.pre.length) continue;
+      const p=s.energy.project(l.hub,undefined,l.hub.queue,[...l.outbound,...l.pre]);
+      for (const job of l.pre) {
+        const done=p.done.get(job.id);
+        if (!Number.isFinite(done)) return null;
+        preflight=Math.max(preflight,done+LOAD_TIME);
+      }
+    }
+    const start=Math.round(s.time*HZ)+Math.ceil(preflight*HZ-1e-9);
+    let delivery=0,medical=0,energy=0;
+    for (const e of entries) {
+      const out=quote(s,e.d,e.task.slot,start);
+      if (!Number.isFinite(out.cost)) return null;
+      const finish=out.arrival+Math.ceil(HZ*(2+(e.d.id%5)*.25));
+      e.out=out.cost+1;
+      delivery=Math.max(delivery,finish);
+      if (e.task.target==='A') medical=Math.max(medical,finish);
+    }
+    for (const e of entries) {
+      const back=quote(s,e.task.slot,e.d.home,delivery);
+      if (!Number.isFinite(back.cost)) return null;
+      const used=e.out+back.cost,after=e.departure-used;
+      if (after<s.net.reserve+3-EPS) return null;
+      energy+=used;
+      find(e.d.hubId).returns.push({id:e.d.id,arrival:back.arrival/HZ-s.time,
+        work:chargeTime(s.energy.goal(e.d.home)-after,rate)});
+    }
+    let ready=0,totalReady=0;
+    for (const l of ledgers) {
+      const p=s.energy.project(l.hub,undefined,l.hub.queue,[...l.outbound,...l.pre,...l.returns]);
+      const knownReady=Math.max(0,...p.free,...p.done.values());
+      ready=Math.max(ready,knownReady);
+      for (const job of l.returns) {
+        const done=p.done.get(job.id);
+        if (!Number.isFinite(done)) return null;
+        totalReady+=done;
+      }
+    }
+    return {ready,totalReady,energy,preflight,delivery:delivery/HZ-s.time,
+      medical:medical ? medical/HZ-s.time : 0};
+  }
+
+  // A second bounded proposal considers the actual landing slots one at a
+  // time instead of averaging every carrier over every slot. Long routes
+  // are considered first. The existing auction still chooses final matching
+  // and counts bids; the proposal cannot invent workers or landing space.
+  function slotCrew(s,available,slots,count) {
+    const remaining=available.map(d=>({d,goal:s.energy.goal(d.home)}));
+    const center=available.reduce((p,d)=>({x:p.x+d.x/available.length,y:p.y+d.y/available.length}),{x:0,y:0});
+    const ordered=slots.slice().sort((a,b)=>distance(b,center)-distance(a,center) || a.id-b.id);
+    const crew=[];
+    for (const slot of ordered) {
+      let best=-1,score=Infinity;
+      for (let i=0;i<remaining.length;i++) {
+        const {d,goal}=remaining[i];
+        if (best>=0 && d.sorties>remaining[best].d.sorties) continue;
+        const path=distance(d,slot)+distance(slot,d.home);
+        const charge=Math.max(0,goal-d.battery+path/24+11);
+        const pre=Math.max(0,s.net.reserve+path/24+14-d.battery);
+        const cost=path/36+(charge+2*pre)/s.operation.rate;
+        if (best<0 || d.sorties<remaining[best].d.sorties || cost<score-EPS ||
+            Math.abs(cost-score)<=EPS && d.id<remaining[best].d.id) {
+          best=i; score=cost;
+        }
+      }
+      if (best<0) return [];
+      crew.push(remaining.splice(best,1)[0].d);
+    }
+    return crew.length===count ? crew : [];
+  }
+
+  // New proposals must not replace a fresh carrier with a used carrier,
+  // increase the maximum number of prior sorties, or change local cohort
+  // membership across hives. Compare actual ids rather than a global rank.
+  function fairCrew(baseline,crew) {
+    if (crew.length!==baseline.length) return false;
+    const profile=robots=>robots.reduce((m,d)=>{
+      const ranks=m.get(d.hubId)||[];
+      ranks.push(d.sorties);
+      m.set(d.hubId,ranks);
+      return m;
+    },new Map());
+    const before=profile(baseline),after=profile(crew);
+    return before.size===after.size && [...before].every(([hub,ranks])=>{
+      const next=after.get(hub);
+      if (!next || next.length!==ranks.length) return false;
+      ranks.sort((a,b)=>b-a); next.sort((a,b)=>b-a);
+      return next.every((n,i)=>n<=ranks[i]);
+    });
+  }
+
+  function fleetChoose(s,available,slots,baseline) {
+    const m=s.operation.dispatch?.fleet;
+    if (!m || !s.adaptiveFleet || !s.energy?.project || !s.energy?.outboundForecast ||
+        s.mesh.split || s.net.blackout || !s.hubs.every(h=>h.online) ||
+        s.discovery.wave<s.hubs.length || available.length<=slots.length) return baseline;
+    // Actual launch transactions concern one hive at a time. Do not read
+    // unrevealed tasks or change corresponding tasks/slots/capacity.
+    const beforeCrew=baseline.map(o=>s.drones[o.robotId-1]);
+    const ids=robots=>robots.map(d=>d.id).sort((a,b)=>a-b).join(',');
+    const seen=new Set([ids(beforeCrew)]);
+    const crews=[];
+    for (const crew of [forecastCrew(s,available,slots,slots.length),slotCrew(s,available,slots,slots.length)]) {
+      const key=ids(crew);
+      if (!seen.has(key) && fairCrew(beforeCrew,crew)) {
+        seen.add(key); crews.push(crew);
+      }
+    }
+    if (!crews.length) return baseline;
+    const known=new Map([...new Set(beforeCrew.map(d=>d.hubId))].map(id=>{
+      const hub=s.hubs.find(h=>h.id===id);
+      return [id,{hub,outbound:s.energy.outboundForecast(hub)}];
+    }));
+    const before=fleetForecast(s,baseline,known);
+    if (!before) return baseline;
+    let selected=null;
+    for (const crew of crews) {
+      m.evaluated++;
+      const offers=auction.allocate(crew,slots),after=fleetForecast(s,offers,known);
+      if (!after || after.ready>=before.ready-0.25 || after.totalReady>before.totalReady+EPS ||
+          after.energy>before.energy+EPS || after.preflight>before.preflight+EPS ||
+          after.delivery>before.delivery+EPS || after.medical>before.medical+EPS) continue;
+      if (!selected || after.ready<selected.after.ready-EPS ||
+          Math.abs(after.ready-selected.after.ready)<=EPS && after.energy<selected.after.energy-EPS) {
+        selected={crew,offers,after};
+      }
+    }
+    if (!selected) return baseline;
+    const {crew,offers,after}=selected;
+    m.accepted++;
+    m.readySaved+=before.ready-after.ready;
+    m.energySaved+=Math.max(0,before.energy-after.energy);
+    const hub=crew.every(d=>d.hubId===crew[0].hubId) ? crew[0].hubId : null;
+    m.last={type:'fleetDispatch',time:s.time,wave:s.discovery.wave+1,hubId:hub,robotId:null,
+      taskId:null,target:null,from:null,bids:0,beforeReady:before.ready,afterReady:after.ready,
+      beforeEnergy:before.energy,afterEnergy:after.energy,amount:crew.length};
+    s.events.push(m.last);
+    return offers;
+  }
+
   // Compare offers for the exact same tickets and landing slots. No task
   // changes owner until the winning proposal is committed by discovery.
   function choose(s,available,jobs,slots,initial) {
@@ -190,7 +352,10 @@
         n+distance(s.drones[o.robotId-1],s.tasks[o.taskId-1].slot),0);
       if (length(alternative)<length(initial)-1e-8) winning=alternative;
     }
-    winning=predictiveChoose(s,available,slots,winning);
+    // A committed v2.1 tail proposal is retained; v2.2 considers otherwise
+    // unchanged cohorts, avoiding two accepted decision events for one wave.
+    const tail=predictiveChoose(s,available,slots,winning);
+    winning=tail===winning ? fleetChoose(s,available,slots,winning) : tail;
     if (winning===initial) return initial;
     for (const {robotId,taskId,bids} of winning) {
       const from = prior.get(taskId), d = s.drones[robotId-1];

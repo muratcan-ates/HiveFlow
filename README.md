@@ -6,6 +6,23 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında hem tek düzlemde hem üç irtifa katmanında uçuşları gösteriyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 2.2 · Kalkış öncesi öngörülü filo planı
+
+İsteğe bağlı yeni seçenek, doğrulanmış ve atanmış gidiş görevlerinin olası dönüş şarjlarını mevcut işlerle birlikte tahmin eder. Kovana ait mevcut görev kimliklerini ve iniş noktalarını koruyarak alternatif ekipleri ve eş zamanlı kullanılabilir kapasite paylarını değerlendirir. Öngörüyü gerçek uçuş/şarj kararlarından ayırır; ağ bölünmesinde ve öncelikli görevlerde temkinli plan korunur.
+
+| Robot · tohum / koşul | 2.1 hazır bitiş (sn) | 2.2 hazır bitiş (sn) | Enerji değişimi |
+|---|---:|---:|---:|
+| 36 · 4 / kesinti | 297,10 | 297,10 | 0,00 % |
+| 36 · 17 / %50 kayıp | 291,20 | 291,20 | 0,00 % |
+| 36 · 42 / elle kesintisiz | 285,90 | 286,27 | +0,37 % |
+| 500 · 42 / kesinti | 582,57 | 565,50 | +0,21 % |
+| 1.000 · 42 / kesinti | 621,07 | 617,23 | -1,62 % |
+| 1.000 · 17 / %50 kayıp | 614,63 | 615,27 | -0,23 % |
+
+Altı yeni koşuda 3.300 kapsül ve dönüş tamamlandı; temas veya hava sahası ihlali gözlenmedi. 1.000 robot/tohum 42'de son teslim 16,93 saniye erken ve enerji %1,62 düşük, ancak 600 saniye hazır bitiş hedefi henüz karşılanmadı. %50 kayıpta hazır bitiş 0,64 saniye gecikti ve enerji %0,23 azaldı. Gerçek deneylerde 20 alternatif görev seçimi kabul edildi; yeni kapasite aktarımı yalnızca kontrollü kabul testinde iyileşme gösterdi. Özellik varsayılan kapalıdır.
+
+**Arıza deneyi → Öngörülü filo planı → Başlat**. Görevler paneli ve CSV'de kapasite ve görev kararlarını takip et. `npm run fleetplan` ve `node scripts/fleet-planning-sweep.js 1000 both 42 disrupted` ile ölç. [Tam deneyler ve yöntem](docs/ongorulu-filo.md)
+
 ## 2.1 · Öngörülü şarj ve son görev dönüşü
 
 İsteğe bağlı yeni plan; şarj sırası, rezervasyonlu dönüşlerin gerçek rota tahmini ve son görevi tamamlayan robotun güvenli erken dönüşünü birleştirir. Alternatif dönüş ve görev seçimi enerji, hazır olma ve fiziksel güvenlik denetimlerini korur. Tahminler gerçekleşmiş kazanç değildir.

@@ -22,6 +22,7 @@
       e.forecast=forecast;
       e.project=project;
     }
+    if (s.adaptiveFleet) e.outboundForecast=outboundForecast;
     function log(type,id,fields) {
       const event={type,time:s.time,robotId:id,from:null,taskId:null,target:null,bids:0,...fields};
       s.events.push(event);
@@ -97,6 +98,73 @@
     }
 
     function forecast(hub,ignore,order=hub.queue) { return project(hub,ignore,order).free; }
+
+    // Known outbound work is not a reservation: estimate the return of
+    // each already committed ordinary carrier to its currently claimed
+    // home (or closure promise). Account for the cohort's shared release
+    // time, remaining actual itinerary, loading and in-progress preflight.
+    // The real return is free to choose a different safe hub and route.
+    function outboundForecast(hub) {
+      if (!s.adaptiveFleet || s.mesh?.split || s.net.blackout ||
+          !hub.online || !s.operation.parallel) return [];
+      const now=Math.round(s.time*30), tick=t=>Math.max(now,Math.ceil(t*30-1e-9));
+      const forecasts=[];
+      for (const c of s.operation.parallel.cohorts.values()) {
+        const members=c.members.map(robot).filter(d=>d.role==='carrier' && d.target && d.slot &&
+          d.state!=='returning' && d.leg!=='pickup' && !d.scoutTopup && !d.rescueTopup &&
+          (['loading','flight','drop','done'].includes(d.state) || d.preflight));
+        if (!members.length || !members.some(d=>(d.diversionHubId ?? d.hubId)===hub.id)) continue;
+        let loading=tick(c.loadingUntil ?? s.time);
+        for (const d of members) {
+          if (!d.preflight) continue;
+          const station=s.hubs[d.hubId-1];
+          const ready=station?.online && project(station).done.get(d.id);
+          // Active dock finishes are not in project.done (its initial
+          // clocks already account for those sessions).
+          const work=d.state==='charging' ? duration(d.chargeGoal-d.battery,rate) : ready;
+          if (Number.isFinite(work)) loading=Math.max(loading,tick(s.time+work+2));
+          else loading=Infinity;
+        }
+        const entries=[];
+        let release=now;
+        for (const d of members) {
+          const task=s.tasks[d.taskId-1] ?? (d.state==='done' ? s.tasks.find(t=>t.owner===d.id &&
+            t.wave===c.id && t.status==='delivered') : null);
+          if (!task || task.owner!==d.id || task.transfers || !['loading','flight','drop','delivered'].includes(task.status)) continue;
+          const load=d.state==='loading'||d.preflight;
+          let arrival=now, cost=0;
+          const drop=d.state==='done' ? 0 : d.state==='drop' ? Math.max(0,1-d.progress) : 1;
+          if (d.state==='flight' || load) {
+            const plan=d.itinerary;
+            if (!load && plan?.phase==='flight' && plan.leg===d.leg && plan.goal===d.slot) {
+              arrival=Math.max(now,plan.arrival);
+              cost=remaining(plan,now);
+            } else if (load && !Number.isFinite(loading)) continue;
+            else {
+              const out=quote(s,d,d.slot,load ? loading : now);
+              arrival=out.arrival; cost=out.cost;
+            }
+          }
+          if (!Number.isFinite(arrival) || !Number.isFinite(cost)) continue;
+          const delivered=arrival+Math.ceil(30*(2+(d.id%5)*.25)*drop-1e-9);
+          release=Math.max(release,delivered);
+          entries.push({d,delivered,cost:cost+drop,departure:d.preflight ? Math.max(d.battery,d.chargeGoal) : d.battery});
+        }
+        for (const {d,cost,departure} of entries) {
+          if ((d.diversionHubId ?? d.hubId)!==hub.id) continue;
+          const home=d.diversionHome ?? d.home;
+          const back=quote(s,d.slot,home,release);
+          if (!Number.isFinite(back.cost)) continue;
+          // If even the current home is no longer reachable, do not invent
+          // a different route or an appointment to an uncertain destination.
+          const battery=departure-cost-back.cost;
+          if (battery<s.net.reserve-1e-9) continue;
+          forecasts.push({id:d.id,arrival:Math.max(0,back.arrival/30-s.time),
+            work:duration(goal(home)-battery,rate)});
+        }
+      }
+      return forecasts.sort((a,b)=>a.arrival-b.arrival||a.id-b.id);
+    }
 
     // Only after the delivery backlog is empty may an ordinary waiting
     // carrier be served out of order. Compare a longest-work-first queue

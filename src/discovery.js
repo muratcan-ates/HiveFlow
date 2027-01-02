@@ -9,6 +9,7 @@
   const operation = node ? require('./operation.js') : globalThis.HiveOperation;
   const dispatch = node ? require('./dispatch.js') : globalThis.HiveDispatch;
   const priority = node ? require('./priority.js') : globalThis.HivePriority;
+  const {quote} = node ? require('./traffic.js') : globalThis.HiveTraffic;
   const distance = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
   const standby = d => d.role === 'carrier' && d.state === 'done' && !d.target && !d.queue.length;
   const position = ({x,y}) => ({x,y});
@@ -377,6 +378,158 @@
     return shares.find(n=>n.id===hubId).amount;
   }
 
+  // Dry-run one common launch tick. The two proposals use the same
+  // acknowledged ledger, open landing pads and ordinary peer auction.
+  // Copy every mutable recruitment field: no seat, ticket or energy credit
+  // can be committed by this forecast.
+  function quotaForecast(s,teams,pads,shares,known) {
+    const view={...s,zones:s.zones.map(z=>({...z})),tasks:s.tasks.map(t=>({...t})),
+      discovery:{...s.discovery}};
+    const free=pads.map(p=>p.slice()), arrivals=new Map(), rate=s.operation.rate;
+    const chargeTime=x=>Math.max(0,Math.ceil(x*30/rate-1e-9))/30;
+    let delivery=0,energy=0,fresh=0,sorties=0;
+    const tickets=[];
+    for (const [id,amount] of shares) {
+      if (!amount) continue;
+      const team=teams.get(id), h=s.hubs[id-1];
+      const selected=recruitLimited(view,view.tasks,amount,s.emergency ? {protected:0} : null,free);
+      if (selected.length!==amount || team.length<amount) return null;
+      const byTask=new Map();
+      for (const t of selected) {
+        t.status='loading';
+        t.slot=free[t.zoneIndex].shift();
+        byTask.set(t.id,t);
+        tickets.push(t.id+':'+t.slot.x+','+t.slot.y);
+      }
+      const offers=auction.allocate(team.slice(0,amount),selected.map(t=>({id:t.id,...t.slot})));
+      const entries=[],prep=[];
+      let start=2, lastDelivery=0;
+      for (const o of offers) {
+        const d=s.drones[o.robotId-1],t=byTask.get(o.taskId);
+        const req=s.energy.required(d,t.slot),work=chargeTime(req-d.battery);
+        if (!Number.isFinite(req)) return null;
+        if (work>0) prep.push({id:d.id,arrival:0,work});
+        entries.push({d,t,departure:Math.max(d.battery,req)});
+        fresh+=Number(!d.sorties); sorties+=d.sorties;
+      }
+      const projected=s.energy.project(h,undefined,h.queue,prep);
+      for (const item of prep) start=Math.max(start,projected.done.get(item.id)+2);
+      const depart=Math.ceil((s.time+start)*30-1e-9);
+      for (const e of entries) {
+        const out=quote(s,e.d,e.t.slot,depart);
+        if (!Number.isFinite(out.cost)) return null;
+        const finish=out.arrival+Math.ceil((2+(e.d.id%5)*.25)*30);
+        e.cost=out.cost+1;
+        lastDelivery=Math.max(lastDelivery,finish);
+      }
+      delivery=Math.max(delivery,lastDelivery/30-s.time);
+      const proposals=[];
+      for (const e of entries) {
+        const back=quote(s,e.t.slot,e.d.home,lastDelivery);
+        if (!Number.isFinite(back.cost) || e.departure-e.cost-back.cost<s.net.reserve-1e-9) return null;
+        const cost=e.cost+back.cost;
+        energy+=cost;
+        proposals.push({id:e.d.id,arrival:back.arrival/30-s.time,
+          work:chargeTime(s.energy.goal(e.d.home)-e.departure+cost)});
+      }
+      arrivals.set(id,{prep,proposals});
+    }
+    let ready=0,readySum=0;
+    const horizons=new Map();
+    for (const h of s.hubs) {
+      const {prep,proposals}=arrivals.get(h.id) || {prep:[],proposals:[]};
+      const forecast=s.energy.project(h,undefined,h.queue,[...known.get(h.id),...prep,...proposals]);
+      const latest=Math.max(0,...forecast.free,...forecast.done.values());
+      ready=Math.max(ready,latest);
+      for (const item of proposals) readySum+=forecast.done.get(item.id);
+      horizons.set(h.id,latest);
+    }
+    return {ready,readySum,delivery,energy,fresh,sorties,horizons,tickets:tickets.sort().join('|')};
+  }
+
+  // Follow the original sequential admission rule on a shadow ledger:
+  // earlier cohorts consume their actual seats and landing slots before
+  // the next station's quota is recalculated. This prevents comparing
+  // against simultaneous nominal shares that the original tick never uses.
+  function baselineShares(s,teams,base,pads) {
+    const shadow={...s,drones:s.drones.map(d=>({...d})),zones:s.zones.map(z=>({...z})),
+      tasks:s.tasks.map(t=>({...t})), discovery:{...s.discovery},events:[],
+      ...(s.priority ? {priority:{waves:s.priority.waves,protected:s.priority.protected}} : {}),
+      operation:{...s.operation,parallel:{...s.operation.parallel,
+        cohorts:new Map(s.operation.parallel.cohorts)}}};
+    const free=pads.map(p=>p.slice()), shares=new Map();
+    for (const [id,team] of teams) {
+      const room=operation.capacity(shadow);
+      if (!room || !team.length || !operation.hiveFree(shadow,id)) { shares.set(id,0); continue; }
+      const limit=adjustableLimit(shadow,teams,id,base,room,free);
+      if (!limit) { shares.set(id,0); continue; }
+      const guard=s.emergency ? {protected:0} : null;
+      const selected=recruitLimited(shadow,shadow.tasks,limit,guard,free);
+      shares.set(id,selected.length);
+      if (!selected.length) continue;
+      const wave=shadow.discovery.wave+1;
+      // Crew refinement does not change the site. The caller rejects
+      // ambiguity where different fresh/reused members could move this
+      // site's remaining idle pool across the nominal freshness threshold.
+      const members=team.slice(0,selected.length).map((d,i)=>{
+        const t=selected[i];t.status='loading';t.slot=free[t.zoneIndex].shift();
+        Object.assign(shadow.drones[d.id-1],{cohort:wave,state:'loading',target:t.target,slot:t.slot,taskId:t.id});
+        return d.id;
+      });
+      if (guard) priority.commit(shadow,selected,guard);
+      shadow.discovery.wave=wave;
+      shadow.discovery.turn=(id%s.hubs.length);
+      shadow.operation.parallel.cohorts.set(wave,{id:wave,hubId:id,members,phase:'loading'});
+    }
+    return shares;
+  }
+
+  // Borrow only between stations that are BOTH free on this radio tick.
+  // A neighbor already returning keeps its v2.0 reservation. Prioritised
+  // medical work, network isolation and specialist recovery use the old
+  // planner. Compare identical ticket/slot sets and total admitted seats.
+  function adaptiveQuota(s,teams,base,remaining,records) {
+    const metrics=s.discovery.fleet;
+    if (!metrics || !s.adaptiveFleet || !s.energy?.outboundForecast || s.mesh.split || s.net.blackout ||
+        s.discovery.wave<s.hubs.length || !s.hubs.every(h=>h.online) ||
+        s.emergency && s.zones.some(z=>z.id==='A' && z.waiting>0) ||
+        s.net.requests.size || s.drones.some(d=>d.queue.length) ||
+        s.tasks.some(t=>t.status==='waiting' && t.displacedFrom)) return null;
+    const eligible=[...teams].filter(([id,team])=>team.length && operation.hiveFree(s,id));
+    if (eligible.length<2 || s.zones.reduce((n,z)=>n+z.waiting,0)<2) return null;
+    const pads=openPads(s,records), baseline=baselineShares(s,teams,base,pads);
+    const live=eligible.filter(([id])=>baseline.get(id)>0);
+    // If mixed fresh/reused candidates straddle the nominal threshold
+    // after a launch, alternate crew refinements could change the next
+    // original quota. Do not presume the same sequential baseline.
+    if (live.some(([id,crew])=>{
+      const fresh=crew.filter(d=>!d.sorties).length;
+      return fresh>=base && fresh<crew.length && fresh-baseline.get(id)<base;
+    })) return null;
+    const total=[...baseline.values()].reduce((n,x)=>n+x,0);
+    if (live.length<2 || total>remaining || total>s.zones.reduce((n,z,i)=>n+Math.min(z.waiting,pads[i].length),0) ||
+        !live.some(([id])=>baseline.get(id)>Math.max(1,Math.ceil(base*.75))) ||
+        !live.some(([id,crew])=>baseline.get(id)<Math.min(crew.length,Math.ceil(base*1.5)))) return null;
+    const known=new Map(s.hubs.map(h=>[h.id,s.energy.outboundForecast(h)]));
+    const before=quotaForecast(s,teams,pads,baseline,known);
+    if (!before) return null;
+    const ranked=live.slice().sort(([a],[b])=>before.horizons.get(b)-before.horizons.get(a)||a-b);
+    const [from]=ranked[0], [to,crew]=ranked[ranked.length-1];
+    const oldFrom=baseline.get(from),oldTo=baseline.get(to);
+    const transferable=Math.min(Math.ceil(base/8),oldFrom-Math.max(1,Math.ceil(base*.75)),
+      Math.min(crew.length,Math.ceil(base*1.5),remaining)-oldTo);
+    if (transferable<1 || before.horizons.get(from)-before.horizons.get(to)<1) return null;
+    metrics.evaluated++;
+    const alternative=new Map(baseline);
+    alternative.set(from,oldFrom-transferable); alternative.set(to,oldTo+transferable);
+    const after=quotaForecast(s,teams,pads,alternative,known);
+    if (!after || after.tickets!==before.tickets || after.fresh<before.fresh || after.sorties>before.sorties ||
+        after.energy>before.energy+1e-8 || after.delivery>before.delivery+1e-8 ||
+        after.readySum>before.readySum+1e-8 || after.ready>=before.ready-1/30-1e-8) return null;
+    return {shares:alternative,from,to,base:oldTo,limit:oldTo+transferable,
+      forecastSaved:before.ready-after.ready,beforeReady:before.ready,afterReady:after.ready};
+  }
+
   function capacityRecord(s,hubId,base,limit,amount,ready,remaining,backlog,wave) {
     const m=s.discovery.dynamicCapacity;
     if (!m) return;
@@ -410,6 +563,8 @@
       const id=(start+i)%s.hubs.length+1;
       return [id,available.filter(d=>d.hubId===id)];
     }));
+    const predictive=s.adaptiveFleet && !s.mesh.split ?
+      adaptiveQuota(s,teams,localCap,operation.capacity(s),records) : null;
     let launched = false;
     for (let i=0;i<s.hubs.length;i++) {
       const index=(start+i)%s.hubs.length, hubId=index+1;
@@ -419,8 +574,8 @@
       const team = teams.get(hubId);
       if (!team.length) continue;
       const pads = openPads(s,records);
-      const limit = s.dynamicCapacity ? adjustableLimit(s,teams,hubId,localCap,remaining,pads) :
-        Math.min(team.length,localCap,remaining);
+      const limit = predictive ? Math.min(predictive.shares.get(hubId) || 0,team.length,remaining) :
+        s.dynamicCapacity ? adjustableLimit(s,teams,hubId,localCap,remaining,pads) : Math.min(team.length,localCap,remaining);
       if (!limit) continue;
       // Telemetry must not expose another replica's unacknowledged queue.
       const backlog=s.dynamicCapacity ? (s.mesh.split ? s.mesh.rows(hubId).filter(r=>
@@ -456,6 +611,15 @@
       info.turn=(index+1)%s.hubs.length;
       operation.load(s,selected.length,{id:wave,hubId,members:offers.map(o=>o.robotId)});
       capacityRecord(s,hubId,localCap,limit,selected.length,team.length,remaining,backlog,wave);
+      if (predictive && hubId===predictive.to) {
+        const m=s.discovery.fleet;
+        if (selected.length===predictive.limit) {
+          const {from,base,limit,forecastSaved,beforeReady,afterReady}=predictive;
+          m.accepted++; m.byHive[hubId-1]++; m.forecastSaved+=forecastSaved;
+          m.last={hubId,wave,base,limit,amount:selected.length,borrowFrom:from,forecastSaved,beforeReady,afterReady};
+          event(s,'fleetCapacity',m.last);
+        }
+      }
       launched=true;
     }
     return launched;
@@ -566,6 +730,7 @@
       observed:0, repeated:0,
       pending:0, reported:0, autoSurge, policy, cursor:0, temporaryScans:0, resumed:0 };
     if (s.dynamicCapacity) info.dynamicCapacity={decisions:0,borrowed:0,last:null,peakByHive:[0,0,0],byHive:[0,0,0]};
+    if (s.adaptiveFleet) info.fleet={evaluated:0,accepted:0,forecastSaved:0,byHive:[0,0,0],last:null};
     for (const d of s.drones) {
       Object.assign(d,{ role:'carrier', state:'done', taskId:null, leg:null,
         target:null, slot:null, queue:[] });
@@ -731,7 +896,7 @@
     return { sync, update };
   }
 
-  const api = { attach, scoutStart };
+  const api = { attach, scoutStart, adaptiveQuota };
   if (node) module.exports = api;
   else globalThis.HiveDiscovery = api;
 })();

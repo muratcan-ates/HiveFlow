@@ -77,7 +77,7 @@
     s.operation = { target, ports, activePorts:ports, reassigned:0, diversions:0, rate:6, queue:[], docks:[], returns:0,
       cycles:0, started:0, reloads:0, peakQueue:0, waitTotal:0, maxWait:0,
       sorties:0, lastDelivery:null, loadingUntil:null, returnAt:null };
-    if (s.dispatchMode==='adaptive') dispatch.attach(s.operation,s.predictiveCharging);
+    if (s.dispatchMode==='adaptive') dispatch.attach(s.operation,s.predictiveCharging,s.adaptiveFleet);
     if (s.parallel) s.operation.parallel = { cohorts:new Map(),started:0,completed:0,
       peak:0,overlap:0,overlapSeconds:0,airbornePeak:0,reservedPeak:0 };
     if (s.dynamicCapacity) s.operation.parallel.workload={

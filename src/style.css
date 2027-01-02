@@ -1133,3 +1133,18 @@ button:disabled,select:disabled{cursor:default}
   #ledger #predictiveReport dt{font-size:12px}
   #ledger #predictiveReport dd{font-size:14px}
 }
+
+/* Pre-departure forecasts add a separate, optional decision layer. */
+#fleetPlanOption{margin:3px 0 8px;padding-left:55px}
+#fleetPlanOption label{display:flex;align-items:center;gap:8px;min-height:31px;cursor:pointer}
+#adaptiveFleet{margin:0;width:17px;height:17px;accent-color:var(--mint);flex:none}
+#fleetPlanHint{margin-left:25px;color:#b9cee9;font-size:12px;line-height:1.45}
+#fleetPlanLive{color:#a4ead9;font-variant-numeric:tabular-nums}
+#fleetPlanEstimates,#fleetPlanHiveCounts,#fleetPlanLastCapacity,#fleetPlanLastDispatch{color:#cfe0fa;overflow-wrap:anywhere}
+#fleetPlanActual{color:#a4ead9;font-weight:600}
+@media(max-width:470px){
+  #fleetPlanOption{padding-left:30px}
+  #ledger #fleetPlanReport dl>div{padding-inline:5px}
+  #ledger #fleetPlanReport dt{font-size:12px}
+  #ledger #fleetPlanReport dd{font-size:14px}
+}
