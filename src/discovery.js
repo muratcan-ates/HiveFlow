@@ -265,12 +265,127 @@
     return true;
   }
 
+  // Destination pads remain reserved until the aircraft returns home, or a
+  // failed delivery's pod is recovered. A split clipboard cannot allocate
+  // a pad twice: this is a physical safety reservation shared by the model,
+  // independent of the task journal's local authority.
+  function openPads(s,records) {
+    const key=p=>p.x+','+p.y;
+    const occupied = new Set();
+    for (const t of s.tasks) {
+      if (t.slot && t.status!=='waiting' && t.status!=='delivered') occupied.add(key(t.slot));
+    }
+    for (const d of s.drones) {
+      if (d.role==='carrier' && d.state!=='failed' && d.state!=='parked' && d.target && d.slot) {
+        occupied.add(key(d.slot));
+      }
+    }
+    // Watching scouts are grounded after their scan. Keep a pad clear
+    // around each one; relief flights run on the drained shared plane.
+    const scouts=s.drones.filter(d=>d.role==='scout' && d.state==='watch');
+    return records.map(record=>record.slots.filter(p=>!occupied.has(key(p)) &&
+      scouts.every(d=>distance(d,p)>=14)));
+  }
+
+  // Clip recruitment to the number of physically free delivery pads. Keep
+  // each region's real reported waiting count and dance credits separate
+  // from this temporary capacity bound, even on an isolated replica.
+  function recruitLimited(s,tasks,count,guard,pads) {
+    const real = s.zones.map(z=>z.waiting);
+    const eligible = s.zones.flatMap((z,i)=>{
+      const available = tasks.filter(t=>t.zoneIndex===i && t.status==='waiting');
+      available.sort((a,b)=>Number(!!b.displacedFrom)-Number(!!a.displacedFrom) || a.id-b.id);
+      const clipped = available.slice(0,pads[i].length);
+      z.waiting = clipped.length;
+      z.signal = strength(z);
+      return clipped;
+    }).sort((a,b)=>a.id-b.id);
+    const selected = recruit({...s,tasks:eligible},Math.min(count,eligible.length),guard);
+    const used = s.zones.map(()=>0);
+    for (const t of selected) used[t.zoneIndex]++;
+    for (let i=0;i<s.zones.length;i++) {
+      s.zones[i].waiting = real[i]-used[i];
+      s.zones[i].signal = strength(s.zones[i]);
+    }
+    return selected;
+  }
+
+  // Independent launch transactions are evaluated on the same radio tick
+  // whether the caller advances one frame or a long headless batch. Refresh
+  // reachability before assigning any new job while other aircraft fly.
+  function launchParallel(s,records) {
+    if (Math.round(s.time*30)%6 || s.net.blackout || !operation.capacity(s)) return false;
+    const info = s.discovery;
+    const freeHives=new Set(s.hubs.filter(h=>operation.hiveFree(s,h.id)).map(h=>h.id));
+    const idle = d=>standby(d) && !d.cohort && freeHives.has(d.hubId);
+    const candidates = s.drones.filter(idle);
+    if (!candidates.length) return false;
+    network.refresh(s);
+    const available = candidates.filter(d=>d.hops!=null && !s.net.reservations.has(d.id))
+      .sort((a,b)=>a.sorties-b.sorties || b.battery-a.battery || a.id-b.id);
+    if (!available.length) return false;
+
+    const start = info.turn || 0;
+    const localCap = Math.ceil(info.waveSize/Math.max(1,s.hubs.filter(h=>h.online).length));
+    let launched = false;
+    for (let i=0;i<s.hubs.length;i++) {
+      const index=(start+i)%s.hubs.length, hubId=index+1;
+      const remaining=operation.capacity(s);
+      if (!remaining) break;
+      if (!operation.hiveFree(s,hubId)) continue;
+      const team = available.filter(d=>d.hubId===hubId);
+      if (!team.length) continue;
+      const limit = Math.min(team.length,localCap,remaining);
+      const pads = openPads(s,records);
+      const guard = s.emergency ? {protected:0} : null;
+      let selected;
+      if (s.mesh.split) {
+        const batch = s.mesh.select(team,(view,tasks,count)=>
+          recruitLimited({...view,hubs:s.hubs},tasks,count,guard,pads),limit);
+        if (!batch) continue;
+        selected=batch.selected;
+      } else selected=recruitLimited(s,s.tasks,limit,guard,pads);
+      if (!selected.length) continue;
+      const counts=s.zones.map(()=>0);
+      for (const t of selected) t.slot=pads[t.zoneIndex][counts[t.zoneIndex]++];
+      const slots=selected.map(t=>({id:t.id,...t.slot}));
+      let offers=auction.allocate(team.slice(0,selected.length),slots);
+      if (s.operation.dispatch) {
+        dispatch.record(s,selected.length,limit);
+        offers=dispatch.choose(s,team,selected,slots,offers);
+      }
+      const wave = info.wave+1;
+      for (const {robotId,taskId,bids} of offers) {
+        const d=s.drones[robotId-1], task=s.tasks[taskId-1];
+        operation.assignHub(s,d,task);
+        Object.assign(task,{wave,owner:d.id,originalOwner:d.id,bids,status:'loading'});
+        if (s.mesh.split) s.mesh.write(hubId,task);
+        Object.assign(d,{cohort:wave,state:'loading',taskId,slot:task.slot,target:task.target,
+          leg:null,progress:0,vx:0,vy:0});
+      }
+      if (guard) priority.commit(s,selected,guard);
+      info.wave=wave;
+      info.turn=(index+1)%s.hubs.length;
+      operation.load(s,selected.length,{id:wave,hubId,members:offers.map(o=>o.robotId)});
+      launched=true;
+    }
+    return launched;
+  }
+
   // A relief scout may take a permanent post only while another connected
   // carrier can serve the hive. A robot at a charger can still carry later.
   // Let a committed carrier clear the flight plane even if its radio cuts out.
   function hasCarrier(s,except) {
     return s.drones.some(d => d !== except && d.state !== 'failed' &&
       (d.temporaryScout || (d.role === 'carrier' && (d.hops != null || d.target))));
+  }
+
+  function reliefDue(s,record) {
+    const zone=s.zones[record.index];
+    if (s.drones[zone.scoutId-1].state!=='failed') return false;
+    const last=record.lastSweep, wave=s.discovery.wave;
+    return last===undefined || (wave!==last &&
+      (wave>=last+REVISIT_WAVES || !s.zones.some(z=>z.waiting)));
   }
 
   function replaceScout(s,records) {
@@ -456,10 +571,21 @@
         latestEvent = s.events.length;
       }
       if (s.time >= (hub ? 120000 : 300)) return stop('timeout');
-      const busy = hub ? awaitingReport || operation.busy(s) :
+      const busy = hub ? (s.parallel ? operation.busy(s) || awaitingReport :
+        awaitingReport || operation.busy(s)) :
         s.drones.some(d => d.state === 'flight' || d.state === 'drop' || d.state === 'scouting');
       if (busy) {
         idleSince = null;
+        // Ordinary cohorts can overlap. Recovery and replacement scouts
+        // retain an exclusive flight plane, so let already committed
+        // batches finish before starting either specialist.
+        if (s.parallel && !awaitingReport && s.time>=FIRST_WAVE &&
+            !s.net.pending && !s.net.reservations.size &&
+            !s.drones.some(d=>d.queue.length) &&
+            !records.some(r=>reliefDue(s,r)) &&
+            s.zones.some(z=>z.waiting) && launchParallel(s,records)) {
+          refreshTotals(s);
+        }
         return;
       }
       const servicing = hub && (hub.docks.length || hub.queue.length);
@@ -482,7 +608,8 @@
         return;
       }
       if (s.time < FIRST_WAVE) return;
-      if (s.zones.some(z => z.waiting) && launchWave(s,frames,records)) {
+      if (s.zones.some(z => z.waiting) && (s.parallel ? launchParallel(s,records) :
+        launchWave(s,frames,records))) {
         refreshTotals(s);
         return;
       }

@@ -81,6 +81,7 @@
           <label for="drill"><svg aria-hidden="true"><use href="#i-transfer"/></svg>Arıza deneyi</label>
           <div class="select"><select id="drill" aria-describedby="drillHint" autocomplete="off">
             <option value="none">Standart plan</option>
+            <option value="parallel">Eş zamanlı kovanlar</option>
             <option value="energy">Göreve göre şarj</option>
             <option value="election">Lider seçimi</option>
             <option value="leadership">Lider devri</option>
@@ -212,6 +213,18 @@
           <span id="energyReserved"></span>
           <span id="energyEarly"></span>
         </div>
+        <section id="parallelLive" aria-label="Kovanların eş zamanlı görevleri" hidden>
+          <div class="parallelHead">
+            <strong>Bağımsız kovan dalgaları</strong>
+            <span id="parallelNow"></span>
+            <span id="parallelCapacity" title="Yüklemede, ek şarjda, gidişte veya dönüşte görev için ayrılan taşıyıcılar"></span>
+          </div>
+          <div id="parallelTrack" role="group" aria-label="Kovanların anlık görev aşamaları">
+            <div id="parallelK1" class="parallelHive"><b>K1</b><span id="parallelState1"></span><small id="parallelDetail1"></small></div>
+            <div id="parallelK2" class="parallelHive"><b>K2</b><span id="parallelState2"></span><small id="parallelDetail2"></small></div>
+            <div id="parallelK3" class="parallelHive"><b>K3</b><span id="parallelState3"></span><small id="parallelDetail3"></small></div>
+          </div>
+        </section>
         <div id="scoutBar" role="group" aria-label="Keşif ve görev dağılımı" hidden>
           <span title="Bağlantısız robotlar dahil, arızalanmamış keşif robotları"><svg aria-hidden="true"><use href="#i-scout"/></svg>Keşif <b id="scoutCount">—</b></span>
           <span title="Bağlantısız robotlar dahil, arızalanmamış taşıyıcılar">Taşıyıcı <b id="carrierCount">—</b></span>
@@ -360,6 +373,10 @@
               <option value="mission">Göreve göre</option>
             </select><svg aria-hidden="true"><use href="#i-chevron"/></svg></div>
           </div>
+          <div id="parallelOption" hidden>
+            <label><input type="checkbox" id="parallel" aria-describedby="parallelHint">Eş zamanlı kovanlar</label>
+            <p id="parallelHint">Her kovan kendi dalgasını hazırlar ve diğer dalgaların dönüşünü beklemeden kalkabilir. Ortak hava sahası denetimi sürer.</p>
+          </div>
           <div id="priorityOption" hidden>
             <label><input type="checkbox" id="emergency" aria-describedby="priorityHint">Acil yardım önceliği</label>
             <p id="priorityHint">Sağlık malzemesine öncelik verilir. Uzun süre bekleyen su ve gıda talepleri de sıra alır.</p>
@@ -493,6 +510,22 @@
         <p id="networkSummary"></p>
         <p id="chargeSummary" hidden></p>
         <div id="operationReport" hidden>
+          <section id="parallelReport" aria-labelledby="parallelTitle" hidden>
+            <h3 id="parallelTitle">Bağımsız kovan operasyonları</h3>
+            <p id="parallelSummary"></p>
+            <dl>
+              <div><dt>En çok açık dalga</dt><dd id="parallelPeak"></dd></div>
+              <div><dt>En çok uçan taşıyıcı</dt><dd id="parallelAirbornePeak"></dd></div>
+              <div><dt>Örtüşen çalışma</dt><dd id="parallelTime"></dd></div>
+            </dl>
+            <p id="parallelStats"></p>
+            <table aria-labelledby="parallelTitle">
+              <thead><tr><th scope="col">Kovan</th><th scope="col">Dalga</th><th scope="col">Aşama</th><th scope="col">Ayrılan</th></tr></thead>
+              <tbody id="parallelRows"></tbody>
+            </table>
+            <p>Yerel dalgaların başlangıç ve bitişleri farklıdır. Hava sahası ve taşıyıcı sınırı bütün kovanlar için ortaktır.</p>
+            <p id="parallelSelected" hidden></p>
+          </section>
           <section id="energyReport" aria-labelledby="energyTitle" hidden>
             <h3 id="energyTitle">Göreve göre şarj</h3>
             <p id="energySummary"></p>
@@ -711,6 +744,7 @@
         <div class="select"><select id="eventGroup">
           <option value="mission">Keşif ve görev</option>
           <option value="rescue">Devir ve roller</option>
+          <option id="parallelFilter" value="parallel" hidden>Kovan dalgaları</option>
           <option id="energyFilter" value="energy" hidden>Şarj planı</option>
           <option id="priorityFilter" value="priority" hidden>Acil yardım</option>
           <option id="electionFilter" value="elections" hidden>Lider seçimleri</option>
@@ -764,6 +798,9 @@
     <article>
       <h2 id="guideTitle">Kovan modeli nasıl çalışıyor?</h2>
       <p>HiveWing taşıyıcıları HivePod kapsüllerini yardım bölgelerine götürür. Bir kapsül ancak iniş süresi dolduğunda teslim edilmiş sayılır. Harita ve talepler kurgusaldır.</p>
+      <h3>Eş zamanlı kovanlar</h3>
+      <p><b>Arıza deneyi → Eş zamanlı kovanlar → Başlat</b> ile üç kovanın görev aşamalarını haritanın altında karşılaştır. Bir kovan kendi dalgasını hazırlarken diğerinin taşıyıcıları teslimata veya dönüşe devam edebilir.</p>
+      <p>Standart planda üç kovan, etkin hava sahası, çok katmanlı irtifa ve <b>Şarj kuralı → Göreve göre</b> ayarlarından sonra <b>Eş zamanlı kovanlar</b> seçeneğini aç. <b>Görevler → Bağımsız kovan operasyonları</b> bölümünden en yüksek eş zamanlı dalga sayısını ve ortak taşıyıcı kapasitesini izle. Uçuşların çakışma ve pil denetimleri ortak kalır.</p>
       <h3>Göreve göre şarj</h3>
       <p><b>Arıza deneyi → Göreve göre şarj → Başlat</b> ile 36 robotu ve üç şarj noktasını izle. <b>Görevler → Şarj planı</b> altında dönüşte ayrılan noktaları ve kısmi dolumları incele. Bir robot seçtiğinde hedef pil ve varsa rezervasyon görünür.</p>
       <p>Kendi planında üç kovanı, bir hava sahasını ve çok katmanlı irtifayı aç. <b>Şarj kuralı → Göreve göre</b> seçeneği gidiş, dönüş ve pil rezervini dikkate alır. Pil yetmezse kalkıştan önce ek şarj yapılır. İniş ve şarj saatleri tahminidir. Rapor, operasyonun gerçek bitişini ve sonrasında şarj sürerse tam dolumun ne zaman gerçekleşebileceğini ayrı gösterir.</p>

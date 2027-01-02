@@ -1,5 +1,5 @@
-// Charging ports and parking pads are separate resources. Flight groups
-// share one plane. Each operating hive owns its own service queue.
+// Charging ports and parking pads are separate resources. Every hive owns
+// its own service queue. Optional parallel cohorts share one traffic guard.
 (function () {
   'use strict';
   const node = typeof module !== 'undefined' && module.exports;
@@ -78,6 +78,55 @@
       cycles:0, started:0, reloads:0, peakQueue:0, waitTotal:0, maxWait:0,
       sorties:0, lastDelivery:null, loadingUntil:null, returnAt:null };
     if (s.dispatchMode==='adaptive') dispatch.attach(s.operation);
+    if (s.parallel) s.operation.parallel = { cohorts:new Map(),started:0,completed:0,
+      peak:0,overlap:0,overlapSeconds:0,airbornePeak:0,reservedPeak:0 };
+  }
+
+  const parallelActive = s => !!s.operation.parallel?.cohorts.size;
+  function capacity(s) {
+    if (!s.operation.parallel) return 0;
+    let used=0;
+    for (const c of s.operation.parallel.cohorts.values()) used+=c.members.length;
+    return Math.max(0,s.discovery.waveSize-used);
+  }
+
+  // Specialist work still uses the exclusive recovery/relief path. An
+  // ordinary cohort can overlap only other ordinary cohorts.
+  function hiveFree(s,id) {
+    const p=s.operation.parallel;
+    return !!p && s.hubs[id-1].online && capacity(s)>0 &&
+      ![...p.cohorts.values()].some(c=>c.hubId===id) &&
+      !s.drones.some(d=>d.cohort==null && (
+        ['flight','drop','returning','loading','scouting'].includes(d.state) ||
+        d.role==='carrier' && d.state==='done' && d.target ||
+        d.preflight || d.scoutTopup && d.state!=='parked' || d.rescueTopup && d.state!=='parked'));
+  }
+
+  function releaseSeat(s,d,returned=false) {
+    if (d.cohort==null) return;
+    const p=s.operation.parallel;
+    const c=p.cohorts.get(d.cohort);
+    delete d.cohort;
+    if (!c) return;
+    const i=c.members.indexOf(d.id);
+    if (i<0) throw new Error('Carrier absent from its cohort');
+    c.members.splice(i,1);
+    if (returned) c.returned++;
+    if (c.members.length) return;
+    p.cohorts.delete(c.id);
+    p.completed++;
+    log(s,'cohortComplete',null,{wave:c.id,hubId:c.hubId,amount:c.amount,
+      returned:c.returned,departed:c.departedAt!=null});
+  }
+
+  function parallelMetrics(s,dt) {
+    const p=s.operation.parallel;
+    if (!p) return;
+    const active=[...p.cohorts.values()].filter(c=>c.departedAt!=null).length;
+    if (active>1) p.overlapSeconds+=dt;
+    const airborne=s.drones.filter(d=>d.role==='carrier' && !d.staged && !d.pendingDeparture &&
+      ['flight','drop','returning'].includes(d.state)).length;
+    p.airbornePeak=Math.max(p.airbornePeak,airborne);
   }
 
   function prepare(s) {
@@ -99,6 +148,7 @@
   }
 
   function remove(s,id) {
+    if (s.parallel) releaseSeat(s,s.drones[id-1]);
     if (s.energy) {
       s.energy.cancel(id);
       s.drones[id-1].chargePort=null;
@@ -106,6 +156,7 @@
       delete s.drones[id-1].scoutTopup;
       delete s.drones[id-1].rescueTopup;
       delete s.drones[id-1].diversionHome;
+      delete s.drones[id-1].diversionHubId;
     }
     const h = site(s,s.drones[id-1]);
     if (!h) return; // Original scouts do not occupy a pad.
@@ -170,9 +221,13 @@
         end=d.state==='watch' ? d : {x:zone.x-30,y:zone.y,z:0};
         if (d.state==='scouting') cost=allowance(s.airspace,d,end,d.scanSpeed);
       } else continue;
+      // With overlapping cohorts, only aircraft whose planned home closes
+      // need a new pad. All other pad claims must stay intact.
+      if (s.parallel && preview.hubs[d.hubId-1].online &&
+          (!d.diversionHubId || preview.hubs[d.diversionHubId-1].online)) continue;
       group.push({...d,x:end.x,y:end.y,z:0,battery:d.battery-cost-1});
     }
-    if (!group.some(d=>!preview.hubs[d.hubId-1].online)) return [];
+    if (s.parallel ? !group.length : !group.some(d=>!preview.hubs[d.hubId-1].online)) return [];
     return hubs.plan({...preview,energySafety:true},group);
   }
 
@@ -200,6 +255,11 @@
         return false;
       }
     }
+    if (s.parallel && future?.length) {
+      const promised=new Map(future.map(r=>[r.robotId,r]));
+      preview.drones=s.drones.map(d=>promised.has(d.id) ?
+        {...d,diversionHome:promised.get(d.id).home,diversionHubId:promised.get(d.id).hubId} : d);
+    }
     if (s.airspace && !online && affected.length) {
       routes = hubs.plan(preview,affected);
       const reason = routes ? traffic.checkReturn(preview,routes) : 'energy';
@@ -211,7 +271,11 @@
     }
     if (s.airspace) s.airspace.lastError = null;
     h.online = online;
-    if (future) for (const {robotId,home} of future) s.drones[robotId-1].diversionHome=home;
+    if (future) for (const {robotId,hubId,home} of future) {
+      const d=s.drones[robotId-1];
+      d.diversionHome=home;
+      if (s.parallel) d.diversionHubId=hubId;
+    }
     s.operation.activePorts += online ? h.ports : -h.ports;
     if (online) {
       log(s,'hubUp',null,{hubId:id,amount:h.parked.length});
@@ -251,6 +315,7 @@
         d.slot = d.target = null;
       }
       d.state = 'parked';
+      if (s.parallel) releaseSeat(s,d);
     }
     fill(s);
     if (affected.length) {
@@ -301,11 +366,29 @@
     return false;
   }
 
-  function load(s,count) {
-    s.operation.loadingUntil = s.time + LOAD_TIME;
-    log(s,'loading',null,{wave:s.discovery.wave+1,amount:count});
+  function load(s,count,cohort) {
+    if (s.parallel) {
+      const p=s.operation.parallel;
+      if (!cohort || !Number.isInteger(cohort.id) || p.cohorts.has(cohort.id) ||
+          !Number.isInteger(count) || count<1 || count!==cohort.members.length ||
+          count>capacity(s) || new Set(cohort.members).size!==count ||
+          [...p.cohorts.values()].some(c=>c.hubId===cohort.hubId) ||
+          cohort.members.some(id=>{
+            const d=s.drones[id-1];
+            return !d || d.cohort!==cohort.id || d.hubId!==cohort.hubId || d.state!=='loading';
+          })) throw new Error('Invalid parallel cohort');
+      Object.assign(cohort,{amount:count,returned:0,loadingUntil:s.time+LOAD_TIME,phase:'loading',departedAt:null});
+      p.cohorts.set(cohort.id,cohort);
+      p.started++;
+      p.peak=Math.max(p.peak,p.cohorts.size);
+      p.reservedPeak=Math.max(p.reservedPeak,s.discovery.waveSize-capacity(s));
+      log(s,'loading',null,{wave:cohort.id,hubId:cohort.hubId,amount:count});
+    } else {
+      s.operation.loadingUntil = s.time + LOAD_TIME;
+      log(s,'loading',null,{wave:s.discovery.wave+1,amount:count});
+    }
     if (!s.energy) return;
-    for (const d of s.drones) {
+    for (const d of cohort ? cohort.members.map(id=>s.drones[id-1]) : s.drones) {
       if (d.state!=='loading') continue;
       d.chargeGoal=s.energy.required(d,d.slot);
       if (d.battery+1e-9>=d.chargeGoal) continue;
@@ -327,6 +410,13 @@
 
   function leave(s,d,task) {
     if (s.airspace) d.pendingDeparture = false;
+    if (s.parallel && d.cohort!=null) {
+      const p=s.operation.parallel,c=p.cohorts.get(d.cohort);
+      if (c.departedAt==null) {
+        if ([...p.cohorts.values()].some(k=>k!==c && k.departedAt!=null)) p.overlap++;
+        c.departedAt=s.time;
+      }
+    }
     const recovery = task.transfers > 0;
     const reload = !recovery && d.sorties > 0;
     if (s.hubs) {
@@ -344,13 +434,16 @@
       ...(s.energy ? {partial,goal:d.chargeGoal,departureCharge:d.departureCharge} : {})});
   }
 
-  function takeOff(s,frames) {
-    s.operation.loadingUntil = null;
+  function takeOff(s,frames,cohort) {
+    if (cohort) {
+      cohort.loadingUntil=null;
+      cohort.phase='flight';
+    } else s.operation.loadingUntil = null;
     const allocations = {A:0,B:0,C:0};
     const origins = s.drones.map(point);
     const goals = origins.slice();
     let amount = 0;
-    for (const d of s.drones) {
+    for (const d of cohort ? cohort.members.map(id=>s.drones[id-1]) : s.drones) {
       if (d.state !== 'loading') continue;
       const task = s.tasks[d.taskId-1];
       task.status = d.state = 'flight';
@@ -366,7 +459,8 @@
     const travel = s.hubs ? hubs.duration(Math.max(...origins.map((p,i) =>
       Math.hypot(goals[i].x-p.x,goals[i].y-p.y)))) : 22;
     frames[1] = { time:s.time+travel, points:goals };
-    log(s,'wave',null,{wave:++s.discovery.wave,amount,allocations});
+    log(s,'wave',null,{wave:cohort ? cohort.id : ++s.discovery.wave,amount,allocations,
+      ...(cohort ? {hubId:cohort.hubId} : {})});
   }
 
   function delivered(s,d,task) {
@@ -388,7 +482,20 @@
     const op = s.operation;
     if (s.hubs) {
       const view = op.dispatch && !reroute && !preset ? dispatch.returnView(s,group) : s;
-      const routes = preset ?? hubs.plan(view,group);
+      let routes = preset;
+      if (!routes && s.parallel) {
+        // Honor future diversion promises established by the closure check.
+        // A subsequent ordinary return may use neither those pads nor the
+        // distinct home of a still-airborne carrier outside this cohort.
+        const promised=group.filter(d=>d.diversionHubId && s.hubs[d.diversionHubId-1].online &&
+          d.battery-allowance(s.airspace,d,d.diversionHome)>=s.net.reserve-1e-9);
+        const rest=group.filter(d=>!promised.includes(d));
+        const safety={...view,energySafety:true};
+        const extra=hubs.plan(safety,rest);
+        if (extra) routes=[...promised.map(d=>({robotId:d.id,hubId:d.diversionHubId,home:d.diversionHome})),...extra];
+        else routes=hubs.plan(safety,group);
+      }
+      routes ??= hubs.plan(view,group);
       if (!routes) {
         s.finished = s.stranded = true;
         s.endReason = 'noHub';
@@ -413,6 +520,7 @@
       Math.hypot(d.x-d.home.x,d.y-d.home.y)))) : RETURN_TIME;
     for (const d of group) {
       if (s.energy) delete d.diversionHome;
+      if (s.parallel) delete d.diversionHubId;
       d.returnFrom = point(d);
       d.state = 'returning';
       d.vx = d.vy = 0;
@@ -455,7 +563,9 @@
       d.state = d.preflight ? 'loading' : 'done';
       if (d.preflight) {
         delete d.preflight;
-        s.operation.loadingUntil=s.time+LOAD_TIME;
+        const c=s.operation.parallel?.cohorts.get(d.cohort);
+        if (c) c.loadingUntil=s.time+LOAD_TIME;
+        else s.operation.loadingUntil=s.time+LOAD_TIME;
       }
       if (s.energy) {
         const partial=d.battery<100-1e-9;
@@ -470,6 +580,7 @@
 
   function advance(s,dt,frames) {
     const op = s.operation;
+    parallelMetrics(s,dt);
     let changed = false;
     // Complete the current sessions at every site before admitting arrivals.
     if (s.hubs) {
@@ -488,18 +599,41 @@
           s.energy.cancel(d.id);
           d.state='done';
         } else enqueue(s,d);
+        if (s.parallel) releaseSeat(s,d,true);
         changed = true;
       }
       if (!flying) op.returnAt = null;
     }
     if (changed) fill(s);
-    if (op.loadingUntil !== null && s.time+1e-9 >= op.loadingUntil &&
+    if (s.parallel) {
+      for (const c of [...op.parallel.cohorts.values()]) {
+        for (const id of c.members.slice()) {
+          const d=s.drones[id-1];
+          if (d.state==='failed' || d.state==='parked') releaseSeat(s,d);
+        }
+        if (c.members.length && c.phase==='loading' && s.time+1e-9>=c.loadingUntil &&
+            !c.members.some(id=>s.drones[id-1].preflight)) takeOff(s,frames,c);
+      }
+      op.loadingUntil=[...op.parallel.cohorts.values()].filter(c=>c.phase==='loading')
+        .reduce((t,c)=>t==null ? c.loadingUntil : Math.min(t,c.loadingUntil),null);
+    } else if (op.loadingUntil !== null && s.time+1e-9 >= op.loadingUntil &&
         (!s.energy || !s.drones.some(d=>d.preflight))) takeOff(s,frames);
   }
 
   function busy(s) {
     const op = s.operation;
-    if (op.loadingUntil !== null || s.drones.some(d => d.state === 'flight' ||
+    if (parallelActive(s)) {
+      for (const c of [...op.parallel.cohorts.values()]) {
+        if (c.phase!=='flight') continue;
+        const group=c.members.map(id=>s.drones[id-1]);
+        if (!group.every(d=>d.state==='done' && d.target)) continue;
+        c.phase='returning';
+        startReturn(s,group);
+        if (s.finished) break;
+      }
+      return true;
+    }
+    if ((!s.parallel && op.loadingUntil !== null) || s.drones.some(d => d.state === 'flight' ||
         d.state === 'drop' || d.state === 'scouting' || d.state === 'returning')) return true;
     op.returnAt = null;
     const group = s.drones.filter(d => d.role === 'carrier' && d.state === 'done' && d.target);
@@ -516,7 +650,7 @@
     return s.drones.some(d => d.state === 'flight');
   }
 
-  const api = { attach, prepare, prepareScout, prepareRescue, remove, setHub, assignHub, load, leave, delivered, returnMove, advance, busy, recover };
+  const api = { attach, prepare, prepareScout, prepareRescue, remove, setHub, assignHub, load, leave, delivered, returnMove, advance, busy, recover, capacity, hiveFree, parallelActive };
   if (node) module.exports = api;
   else globalThis.HiveOperation = api;
 })();

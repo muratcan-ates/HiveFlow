@@ -137,6 +137,7 @@
     for (const d of s.drones) {
       if (!moving.has(d.id) && d.state !== 'failed' && d.hubId != null && d.home) {
         occupied.add(key(d.home));
+        if (s.parallel && d.diversionHome) occupied.add(key(d.diversionHome));
       }
     }
     const sites = s.hubs.filter(hub => hub.online).map(hub => ({

@@ -95,6 +95,7 @@
         options.dispatch = $('dispatch').value;
         options.chargingPolicy = $('chargingPolicy').value;
         options.emergency = options.chargingPolicy === 'mission' && $('emergency').checked;
+        options.parallel = options.chargingPolicy === 'mission' && $('parallel').checked;
       }
       if (options.coordination === 'local') {
         options.peerRange = Number($('peerRange').value);
@@ -144,6 +145,7 @@
     $('dispatch').value = plan.dispatch ?? 'fixed';
     $('chargingPolicy').value = plan.chargingPolicy ?? 'full';
     $('emergency').checked = Boolean(plan.emergency);
+    $('parallel').checked = Boolean(plan.parallel);
     $('autoFail').checked = plan.autoFail;
     $('autoBlackout').checked = plan.autoOutage;
     $('autoSurge').checked = plan.autoSurge;
@@ -159,11 +161,11 @@
       previousPlan ??= settings();
       const economy = ['economy','leadership','election'].includes(drill);
       const local = economy || ['neighbors','silence','regroup'].includes(drill);
-      applyPlan(drill==='energy' ? {
+      applyPlan(['energy','parallel'].includes(drill) ? {
         count:36, mode:'density', policy:'fairDance', power:'mixed',target:100,ports:3,
         environment:'wind',altitude:'layers',coordination:'local',channel:'adaptive',
         radioPower:true,seed:4,subswarm:true,elections:true,hiveMode:'smart',
-        dispatch:'adaptive',chargingPolicy:'mission',emergency:true,
+        dispatch:'adaptive',chargingPolicy:'mission',emergency:true,parallel:drill==='parallel',
         autoFail:false,autoOutage:true,autoSurge:true,
       } : local || ['hub','partition','weather','altitude'].includes(drill) ? {
         count:36, mode:'density', policy:'fairDance', power:'mixed', target:100, ports:12,
@@ -281,6 +283,8 @@
         hub + ' · Yuva ' + e.port + ' · Tahmini ' + decimal(e.start) + '–' + decimal(e.end) +
         ' sn · Hedef ' + pct(e.goal)];
       case 'chargeCancelled': return [unit(e.robotId) + ' şarj rezervasyonu iptal edildi',hub + ' · Yuva ' + e.port];
+      case 'cohortComplete': return [hub + ' · ' + e.wave + '. dalga kapandı',
+        e.amount + ' taşıyıcı ayrılmıştı · ' + e.returned + ' dönüş tamamlandı'];
       case 'priorityWave': return ['Sağlık önceliği · ' + e.wave + '. dalga',
         e.amount + '/' + e.total + ' sağlık · ' + e.protected + ' korunan su/gıda seçimi'];
       case 'dispatchShare': return ['Kalkış paylaşımı · ' + route,e.wave + '. dalga · ' +
@@ -440,6 +444,7 @@
     text('pendingReports',pending);
     $('pendingReports').classList.toggle('busy',pending > 0);
     text('wave',wave);
+    $('wave').parentElement.title=s.parallel ? 'Kovanların hazırladığı taşıyıcı dalgalarının sayısı' : 'Kovandan çıkan taşıyıcı grubu sayısı';
     for (const button of $$('[data-need]')) button.disabled = !s.canAddNeed(button.dataset.need,2);
     text('needHint',s.finished ? 'Yeni deneme için Tekrar düğmesine bas.' :
       !s.canAddNeed('A',2) ? 'Bu koşuda ek ihtiyaç sınırına ulaşıldı.' :
@@ -465,6 +470,44 @@
   const meshActive = () => s.mesh && (s.mesh.epoch > 0 || mergeTime() > 0);
   const scheduledMerge = () => s.time < mergeTime();
 
+  // The cohort's origin remains its label even if a closed hive causes
+  // its returning members to divert to other facilities.
+  function parallelSnapshot() {
+    const p=s.operation.parallel, rows=s.hubs.map(h=>{
+      const c=[...p.cohorts.values()].find(c=>c.hubId===h.id);
+      const members=c ? c.members.map(id=>s.drones[id-1]).filter(d=>d?.cohort===c.id) : [];
+      const ready=s.drones.filter(d=>d.hubId===h.id && d.role==='carrier' && d.state==='done' &&
+        !d.target && !d.queue.length && d.hops!=null).length;
+      let phase=c?.phase ?? (h.online ? (ready ? 'ready' : h.queue.length||h.docks.length ? 'charging' : 'idle') : 'closed');
+      if (phase==='loading' && members.some(d=>d.preflight)) phase='topup';
+      const label={ready:'Hazır',idle:'Bekliyor',closed:'Kapalı',charging:'Şarjda',loading:'Yüklemede',
+        topup:'Ek şarj',flight:'Teslimatta',returning:'Dönüşte'}[phase] ?? 'Bekliyor';
+      return {h,c,members,ready,phase,label};
+    });
+    return {rows,reserved:rows.reduce((n,r)=>n+r.members.length,0)};
+  }
+
+  function refreshParallel() {
+    const p=s.operation.parallel;
+    if (!p) return;
+    const {rows,reserved}=parallelSnapshot();
+    text('parallelNow',p.cohorts.size + '/3 açık dalga');
+    text('parallelCapacity','Ayrılan ' + reserved + '/' + s.discovery.waveSize);
+    for (const {h,c,members,ready,phase,label} of rows) {
+      $('parallelK'+h.id).dataset.phase=phase;
+      text('parallelState'+h.id,label);
+      text('parallelDetail'+h.id,c ? 'D' + c.id + ' · ' + members.length + ' robot' +
+        (!h.online ? ' · Kapalı' : '') : !h.online ? h.parked.length + ' yerde' :
+        (ready ? ready+' hazır' : h.docks.length+' şarjda'));
+    }
+  }
+
+  function cohortHint(d) {
+    if (!d || d.cohort==null || !s.operation?.parallel) return '';
+    const c=s.operation.parallel.cohorts.get(d.cohort);
+    return c ? ' · K' + c.hubId + ' dalga ' + c.id : '';
+  }
+
   function operationState() {
     let returning = 0, loading = 0;
     for (const d of s.drones) {
@@ -485,6 +528,14 @@
   function watchStatus() {
     const { pending, reservations } = s.net;
     if (s.stranded) return [strandedTitle(s.endReason), 'Ayrıntılar için Görevler ekranını aç.'];
+    if (s.drill === 'parallel' && !s.mesh?.split && !s.net.blackout && !s.hubs.some(h=>!h.online) && !pending) {
+      const p=s.operation.parallel;
+      if (s.finished) return ['Göreve hazır · ' + chargeTime(s.time),p.completed + ' dalga kapandı · ' +
+        chargeTime(p.overlapSeconds) + ' örtüşen dalga süresi'];
+      return [s.time ? p.cohorts.size + '/3 açık kovan dalgası' : 'Eş zamanlı kovan deneyi',
+        s.time ? 'Kovanların anlık görev aşamaları haritanın altında.' : '3 kovan · Ortak uçuş kapasitesi ' +
+        s.discovery.waveSize + ' taşıyıcı'];
+    }
     if (s.drill === 'energy' && !s.mesh?.split && !s.hubs.some(h=>!h.online) && !pending) {
       if (s.finished) return ['Göreve hazır · ' + chargeTime(s.time),
         'Tahmini tam dolum ' + chargeTime(s.energy.fullAt) + ' · ' + s.energy.early + ' kısmi kalkış'];
@@ -1012,11 +1063,12 @@
   function refreshOperation() {
     const { ports, docks, queue, cycles, reloads } = s.operation;
     const dispatch = s.operation.dispatch;
-    if (dispatch) text('dispatchLive',dispatch.waves ? 'Son dalga · ' + dispatch.lastSize +
+    if (dispatch) text('dispatchLive',dispatch.waves ? (s.parallel ? 'Son hazırlanan dalga · ' : 'Son dalga · ') + dispatch.lastSize +
       ' taşıyıcı · ' + dispatchReasons[dispatch.reason] + '. Toplam ' + dispatch.unique + ' farklı taşıyıcı.' :
       'İlk dalga için bölge raporları bekleniyor.');
     const { returning, loading } = operationState();
     if (s.hubs) refreshHubs();
+    if (s.operation.parallel) refreshParallel();
     if (s.airspace) refreshAirspace();
     text('occupied',docks.length + '/' + (s.operation.activePorts ?? ports));
     text('onReturn',returning);
@@ -1129,7 +1181,7 @@
     const role = selected && (selected.staged ? discoveryState(selected) : s.discovery ? (s.net.reservations.has(selected.id) ? 'Kurtarmaya ayrıldı' :
       service[selected.state] || discoveryState(selected) || scoutRole(selected)) : service[selected.state]);
     text('faultHint',(s.hubs && selected?.hubId ? 'K' + selected.hubId + ' · ' : '') + (role ? role + ' · ' + hint : hint) +
-      (s.airspace?.altitude && selected ? ' · ' + levelHint(selected) : '') + chargeHint(selected));
+      (s.airspace?.altitude && selected ? ' · ' + levelHint(selected) : '') + chargeHint(selected) + cohortHint(selected));
     text('failed',s.stats.failed);
     text('handovers',s.stats.handovers);
     text('recovered',s.stats.recovered);
@@ -1231,7 +1283,7 @@
       text('tipStops',s.airspace?.altitude ? levelHint(d) + (team ? ' · Grup ' + team.id +
         (team.leader === d.id ? team.confirmed === false ? ' adayı' : ' lideri' : '') : '') :
         d.queue?.length ? d.queue.length + ' görev sırada' : d.holds + ' müdahale' + peer);
-      if (s.energy) text('tipStops',$('tipStops').textContent + chargeHint(d));
+      if (s.energy) text('tipStops',$('tipStops').textContent + chargeHint(d) + cohortHint(d));
     }
   }
 
@@ -1266,6 +1318,9 @@
   const chargeColumns = ['sarj_kurali','kismi_dolum','yuzde_100_alti_kalkis','sarj_rezervasyonu',
     'kullanilan_rezervasyon','iptal_rezervasyon','aktif_rezervasyon','kovan_degisen_donus',
     'yuva_degisen_rezervasyon','ek_dolum','sarjla_eklenen_puan','tahmini_tam_dolum_sn'];
+  const parallelColumns = ['es_zamanli_kovan','aktif_kovan_dalgasi','ayrilan_tasiyici','ayrilan_dalga','kapanan_dalga',
+    'en_cok_acik_dalga','ortusen_kalkis','ortusme_sn','en_cok_ayrilan_tasiyici','en_cok_ucan_tasiyici',
+    ...[1,2,3].flatMap(id=>['dalga','asama','ayrilan'].map(name=>'K'+id+'_paralel_'+name))];
   const priorityColumns = ['acil_oncelik','A_rapor','A_bekleme','A_gorevde','A_teslim',
     'A_ilk_teslim_sn','A_son_teslim_sn','A_ilk_5_dk','oncelikli_dalga','korunan_secim'];
   function sampleRow() {
@@ -1374,6 +1429,12 @@
           p.first==null?'':decimal(p.first),p.last==null?'':decimal(p.last),p.by300,p.waves,p.protected);
       }
     }
+    if (s.operation?.parallel) {
+      const p=s.operation.parallel, {rows,reserved}=parallelSnapshot();
+      row.push('evet',p.cohorts.size,reserved,p.started,p.completed,p.peak,p.overlap,decimal(p.overlapSeconds),
+        p.reservedPeak,p.airbornePeak);
+      for (const {c,phase,members} of rows) row.push(c?.id ?? '',phase,members.length);
+    }
     if (s.mesh) {
       const m = s.mesh;
       row.push(m.split ? 'evet' : 'hayır',m.epoch,m.merges,m.merged,m.pending,m.localAssigned,m.localDelivered,
@@ -1444,13 +1505,19 @@
     if (!largeFleet) $('chargingPolicy').value='full';
     const mission=largeFleet && $('chargingPolicy').value==='mission';
     $('priorityOption').hidden=!mission;
-    if (!mission) $('emergency').checked=false;
+    $('parallelOption').hidden=!mission;
+    if (!mission) {
+      $('emergency').checked=false;
+      $('parallel').checked=false;
+    }
     s = HiveEngine.create(settings());
     for (const id of ['dispatchLive','dispatchReport','dispatchFilter']) $(id).hidden = !s.operation?.dispatch;
     for (const id of ['energyLive','energyReport','energyFilter']) $(id).hidden=!s.energy;
     for (const id of ['priorityReport','priorityFilter']) $(id).hidden=!s.priority;
-    $('fleetHint').hidden = largeFleet && count <= 100;
-    text('fleetHint',largeFleet ? 'Her dalgada en fazla ' + s.discovery.waveSize + ' taşıyıcı kalkar.' :
+    for (const id of ['parallelLive','parallelReport','parallelFilter']) $(id).hidden=!s.operation?.parallel;
+    $('fleetHint').hidden = largeFleet && count <= 100 && !s.parallel;
+    text('fleetHint',s.parallel ? 'Kovan dalgalarının toplam taşıyıcı sınırı ' + s.discovery.waveSize + '.' :
+      largeFleet ? 'Her dalgada en fazla ' + s.discovery.waveSize + ' taşıyıcı kalkar.' :
       '250, 500 ve 1.000 için sürekli operasyonda 3 kovan, açık hava sahası ve çok katmanlı irtifa seç.');
     setupHubs();
     for (const id of ['airBar','airReport','airFilter']) $(id).hidden = !s.airspace;
@@ -1477,7 +1544,8 @@
     text('zoneTitle',s.operation ? 'Hedefe ilerleme' : s.discovery ? 'Bildirilen ihtiyaçlar' : 'Yardım bölgeleri');
     text('ledgerTitle',s.operation ? 'Operasyon raporu' : s.discovery ? 'Keşif ve görevler' : 'Görevler ve devirler');
     text('bidLabel',s.discovery ? 'Dalga' : 'Teklif');
-    text('taskNote',s.discovery ? 'Her kapsül ayrı bir görevdir. Dalga, taşıyıcının kaçıncı grupta yola çıktığını gösterir. Bir dalgada en fazla ' +
+    text('taskNote',s.parallel ? 'Her kapsül ayrı bir görevdir. Dalga kimliği yükleme aşamasında ayrılır. Kovanlar aynı anda farklı dalgaları çalıştırabilir.' :
+      s.discovery ? 'Her kapsül ayrı bir görevdir. Dalga, taşıyıcının kaçıncı grupta yola çıktığını gösterir. Bir dalgada en fazla ' +
       s.discovery.waveSize + ' taşıyıcı çıkar. Sonraki dalga, önceki grubun uçuşları bitince başlar.' :
       'Görevler bölge ve numarayla gösterilir. Teklif sütunu ilk dağıtımda göreve gelen teklif sayısını verir.');
     for (const id of ['chargeBar','chargeSummary','recall','drain']) $(id).hidden = !s.charging;
@@ -1500,7 +1568,8 @@
     record();
     clearTip();
     syncControls();
-    text('summary',s.peers ? 'Yakın robotlar uçuş planlarını paylaşır. Merkez, tüm planları çakışmalara karşı kontrol eder.' : s.hubs ? 'Kesintide her kovan kendi görevlerini yönetir. ' +
+    text('summary',s.parallel ? 'Kovanlar kendi dalgalarını bağımsız hazırlar. Uçuşlar ortak güvenlik ve kapasite denetiminden geçer.' :
+      s.peers ? 'Yakın robotlar uçuş planlarını paylaşır. Merkez, tüm planları çakışmalara karşı kontrol eder.' : s.hubs ? 'Kesintide her kovan kendi görevlerini yönetir. ' +
       (s.hiveMode === 'smart' ? 'Dönüşte yol ve şarj süresi birlikte değerlendirilir.' :
         'Taşıyıcı ulaşabileceği en yakın açık kovana döner.') : descriptions[s.scenario]);
     text('model',s.airspace ? 'Ek uçuş aralığı' : 'Yaklaşma tepkisi');
@@ -1642,7 +1711,7 @@
     editPlan();
   });
   for (const id of ['autoFail','autoBlackout','battery','target','ports','hiveMode','coordination','peerRange',
-    'radioPower','subswarm','elections','dispatch','chargingPolicy','emergency','delayMs','loss','seed','policy','autoSurge']) {
+    'radioPower','subswarm','elections','dispatch','chargingPolicy','emergency','parallel','delayMs','loss','seed','policy','autoSurge']) {
     $(id).addEventListener('change',editPlan);
   }
   for (const button of $$('[data-need]')) button.addEventListener('click', () => {
@@ -1798,6 +1867,30 @@
       'Yerel sayaçlar tüm kesintileri kapsar. Harita ve genel toplamlar sürünün tamamını gösterir.');
   }
 
+  function parallelReport() {
+    const p=s.operation.parallel;
+    if (!p) return;
+    const {rows,reserved}=parallelSnapshot();
+    text('parallelSummary',p.cohorts.size + ' açık · ' + p.started + ' ayrılan · ' + p.completed + ' kapanan dalga.');
+    text('parallelPeak',p.peak);
+    text('parallelAirbornePeak',p.airbornePeak);
+    text('parallelTime',chargeTime(p.overlapSeconds));
+    text('parallelStats',p.overlap + ' dalga başka bir kovanın uçuşu sürerken kalktı. ' +
+      'En çok ayrılan taşıyıcı ' + p.reservedPeak + '/' + s.discovery.waveSize + '. Şu an ayrılan ' + reserved + '.');
+    $('parallelRows').replaceChildren(...rows.map(({h,c,members,label})=>{
+      const tr=document.createElement('tr');
+      const th=document.createElement('th');
+      th.scope='row';
+      th.textContent='K'+h.id+(!h.online ? ' (kapalı)' : '');
+      tr.append(th);
+      for (const value of [c?.id ?? '—',label,members.length]) tr.insertCell().textContent=value;
+      return tr;
+    }));
+    const d=s.drones[selectedId-1], hint=cohortHint(d);
+    $('parallelSelected').hidden=!hint;
+    if (hint) text('parallelSelected',unit(d.id)+hint);
+  }
+
   function energyReport() {
     const e=s.energy;
     if (!e) return;
@@ -1877,6 +1970,7 @@
     if (s.operation) {
       const op = s.operation;
       const { lastDelivery, dispatch } = op;
+      parallelReport();
       energyReport();
       const lastHome = watch.lastHome;
       const complete = s.finished && !s.stranded;
@@ -1901,7 +1995,7 @@
         text('dispatchWaves',dispatch.waves);
         text('dispatchPeak',dispatch.peak || '—');
         text('dispatchUnique',dispatch.unique);
-        text('dispatchSummary',dispatch.waves ? 'Son dalga · ' + dispatch.lastSize + ' taşıyıcı · ' +
+        text('dispatchSummary',dispatch.waves ? (s.parallel ? 'Son hazırlanan dalga · ' : 'Son dalga · ') + dispatch.lastSize + ' taşıyıcı · ' +
           dispatchReasons[dispatch.reason] + '. ' + dispatch.adjusted + ' dalga sabit plana göre küçültüldü.' :
           'İlk dalga henüz planlanmadı.');
         const share = dispatch.lastShare;
@@ -1990,7 +2084,7 @@
       }
       if (s.energy && d.role==='carrier') {
         const note=document.createElement('small');
-        note.textContent=chargeHint(d).replace(/^ · /,'');
+        note.textContent=(chargeHint(d)+cohortHint(d)).replace(/^ · /,'');
         if (note.textContent) cell.append(note);
       }
       if (d.charges || d.sorties) {
@@ -2105,6 +2199,7 @@
       if (group === 'peerSafety') return peerSafety.has(e.type);
       if (group === 'groups') return groupEvents.has(e.type);
       if (group === 'elections') return Boolean(electionLabels[e.type]);
+      if (group === 'parallel') return ['wave','loading','cohortComplete'].includes(e.type) && e.hubId!=null;
       if (group === 'energy') return chargeEvents.has(e.type) || (e.type==='sortie' && e.partial);
       if (group === 'priority') return e.type==='priorityWave' || (e.target==='A' &&
         ['reported','sortie','delivered'].includes(e.type));
@@ -2157,7 +2252,7 @@
     text('ledgerStats',clock(s.time) + ' · ' + s.stats.delivered + '/' + (objective() || '—') +
       ' teslim · ' + s.stats.handovers + ' ' + action +
       (s.discovery ? '' : ' · İlk dağıtımda ' + initialBids + ' teklif'));
-    $('eventGroup').value = s.energy ? 'energy' : s.groups ? (s.groups.failovers ? 'groupFailover' : s.election ? 'elections' : s.groups.changes ? 'groupLeader' : 'groups') :
+    $('eventGroup').value = s.parallel ? 'parallel' : s.energy ? 'energy' : s.groups ? (s.groups.failovers ? 'groupFailover' : s.election ? 'elections' : s.groups.changes ? 'groupLeader' : 'groups') :
       s.peers?.channel?.adaptive?.switches ? 'peerSwitch' :
       usesRelay() && s.peers.channel.usedRelay ? 'peerRelay' :
       s.peers ? 'peers' : s.airspace ? 'air' : meshActive() ? 'mesh' : s.drill === 'hub' ? 'switches' :
@@ -2275,6 +2370,7 @@
       (s.operation?.dispatch ? ';' + dispatchColumns.join(';') : '') +
       (s.energy ? ';' + chargeColumns.join(';') : '') +
       (s.priority ? ';' + priorityColumns.join(';') : '') +
+      (s.operation?.parallel ? ';' + parallelColumns.join(';') : '') +
       (meshActive() ? ';' + meshColumns.join(';') : '');
     const lines = samples.slice();
     if (lines.at(-1)[3] !== decimal(s.time)) lines.push(sampleRow());
@@ -2293,6 +2389,7 @@
       (s.election && s.drill !== 'election' ? '-election' : '') +
       (s.operation?.dispatch ? '-waves' : '') +
       (s.energy ? '-mission-charge' : '') + (s.priority ? '-urgent' : '') +
+      (s.operation?.parallel ? '-parallel' : '') +
       (s.hubs ? '-' + s.hiveMode : '') + (s.operation && s.drill !== 'none' ? '-' + s.drill : '') +
       (meshActive() && !mergeTime() ? '-partition' : '') + '.csv';
     link.click();

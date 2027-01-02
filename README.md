@@ -6,6 +6,24 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında hem tek düzlemde hem üç irtifa katmanında uçuşları gösteriyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 1.9 · Bağımsız kovan operasyonları
+
+İsteğe bağlı **Eş zamanlı kovanlar** modu ile üç kovanın her biri kendi yükleme, ek şarj, kalkış ve dönüş grubunu yönetebilir. Bir kovan önceki grubunu tamamladığında diğerlerini beklemeden yeni görevler alır. Ortak hava sahası denetimi, park ve iniş rezervasyonları ile toplam taşıyıcı sınırı korunur.
+
+| Robot | Ortak dalga hazır bitişi (sn) | Bağımsız hazır bitişi (sn) | Kazanç |
+|---:|---:|---:|---:|
+| 36 | 323,37 | 305,97 | %5,38 |
+| 500 | 660,03 | 595,30 | %9,81 |
+| 1.000 | 694,87 | 624,00 | %10,20 |
+
+Rüzgâr, %20 paket kaybı ve geçici hava sahası ile bağlantı kesintilerinin olduğu kontrollü deneylerde 4.200 kapsül teslim edildi ve taşıyıcılar döndü. 1.000 robotlu koşuda sağlık teslimleri 299,13 saniyeden 267,77 saniyeye indi. Uçuş ve radyo tüketimi %2,62 arttı. Kesintisiz 36 robotluk gösterimde bağımsız modun hazır bitişi 9,67 saniye daha geç gerçekleşti. Eski ortak dalga varsayılan olarak korunur.
+
+1. **Arıza deneyi → Eş zamanlı kovanlar → Başlat** ile 36 robotluk örneği aç.
+2. **Görevler → Bağımsız kovan operasyonları** bölümünde her kovanın aşamalarını ve ortak taşıyıcı kapasitesini izle.
+3. Standart planda üç kovan, etkin hava sahası, çok katmanlı irtifa, **Göreve göre** şarj ve **Eş zamanlı kovanlar** seçeneğini kullan. Aynı kesinti takvimiyle karşılaştırmak için `node scripts/parallel-sweep.js 1000 both` çalıştır.
+
+[Altı karşılaştırmalı koşu, algoritma ve doğrulama sınırları](docs/bagimsiz-kovanlar.md)
+
 ## 1.8 · Göreve göre şarj ve acil yardım
 
 İsteğe bağlı yeni şarj kuralıyla robotlar bir sonraki göreve yetecek pil seviyesine ulaştıklarında hazır olur. Yükleme sırasında gerçek teslimat noktasının gidiş ve dönüş bütçesi yeniden hesaplanır. Ek şarj gerekiyorsa görevli robot sıradaki boş noktaya alınır. Dönüşte tahmini şarj aralığı ve noktası ayrılır.

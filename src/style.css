@@ -1045,3 +1045,57 @@ button:disabled,select:disabled{cursor:default}
   #ledger :is(#energyReport,#priorityReport) dt{font-size:12px}
   #ledger :is(#energyReport,#priorityReport) dd{font-size:14px}
 }
+
+/* Local launch groups retain their own origin and lifecycle.
+   The common fleet cap remains visible while groups overlap. */
+#parallelOption{margin:6px 0}
+#parallelOption label{display:flex;align-items:center;gap:8px;min-height:31px;cursor:pointer}
+#parallel{margin:0;width:17px;height:17px;accent-color:var(--mint);flex:none}
+#parallelHint{margin-left:25px;font-size:12px;line-height:1.45;color:#b9cee9}
+#parallelLive{padding:9px 16px 11px;background:#0c2033;border-top:1px solid #294457;color:#d1e6f8}
+.parallelHead{display:flex;align-items:center;flex-wrap:wrap;gap:4px 13px;margin-bottom:7px;font-size:12px}
+.parallelHead strong{font-size:13px;color:var(--mint);margin-right:auto}
+#parallelCapacity{font-variant-numeric:tabular-nums;color:#b6e0ff}
+#parallelTrack{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.parallelHive{min-width:0;padding:5px 8px;border:1px solid #34465a;border-radius:8px;background:#111f34;
+  display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:3px 8px;overflow-wrap:anywhere}
+.parallelHive b{font-size:13px;color:#b6cbe0}
+.parallelHive span{font-size:12px;text-align:right;font-weight:600;color:#a8c6e1}
+.parallelHive small{font-size:11px;grid-column:1/-1;color:#bbcee5;font-variant-numeric:tabular-nums}
+.parallelHive[data-phase=loading],.parallelHive[data-phase=topup]{border-color:#735e36;background:#252334}
+.parallelHive[data-phase=loading] span,.parallelHive[data-phase=topup] span{color:#ffdc9c}
+.parallelHive[data-phase=flight],.parallelHive[data-phase=returning]{border-color:#34726c;background:#10312f}
+.parallelHive[data-phase=flight] span{color:#96f5d7}
+.parallelHive[data-phase=returning] span{color:#a8dfff}
+.parallelHive[data-phase=closed]{border-color:#74515e;background:#2a2331}
+.parallelHive[data-phase=closed] span{color:#ffb7a8}
+#ledger #parallelRows :is(th,td){padding:7px 8px}
+#parallelSelected{color:#9fead5}
+#parallelStats{color:#cfe0fa}
+@media(max-width:670px){
+  #parallelLive{padding:7px 10px 9px}
+  .parallelHead{column-gap:8px}
+  .parallelHead strong{flex-basis:100%}
+  .parallelHive{padding:5px 6px;column-gap:3px}
+  .parallelHive span{font-size:11px}
+}
+@media(max-width:385px){
+  #parallelTrack{gap:4px}
+  .parallelHive{grid-template-columns:1fr;padding:4px 5px;text-align:center}
+  .parallelHive span{text-align:center}
+  .parallelHive small{font-size:10px}
+}
+@media(max-width:470px){
+  #ledger #parallelReport dl>div{padding-inline:5px}
+  #ledger #parallelReport dt{font-size:12px}
+  #ledger #parallelReport dd{font-size:14px}
+}
+@media(max-height:850px){
+  .large #parallelLive{padding:5px 12px 7px}
+  .large .parallelHead{margin-bottom:4px}
+  .large .parallelHive{padding-block:3px}
+}
+@media(max-height:540px){
+  .large #parallelTrack{display:none}
+  .large .parallelHead{margin:0}
+}

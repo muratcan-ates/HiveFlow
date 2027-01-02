@@ -120,9 +120,10 @@
       log('localReport',delta,{hubId:id,target:z.id});
     }
 
-    // There is only one flight plane. Give ready hives a turn in fixed
-    // order. The assignment rule sees no other hive's backlog or credits.
-    function select(available,recruit) {
+    // Give each ready hive a turn in fixed order. The caller can provide a
+    // smaller launch quota for the parallel flight scheduler. Assignment
+    // still sees only this local replica's acknowledged backlog and credits.
+    function select(available,recruit,limit=s.discovery.waveSize) {
       for (let i=0;i<3;i++) {
         const index = (turn+i)%3, id = index+1;
         const team = available.filter(d=>d.hubId===id);
@@ -140,7 +141,7 @@
         }
         if (!tasks.length) continue;
         tasks.sort((a,b)=>a.id-b.id);
-        const selected = recruit(view,tasks,Math.min(team.length,s.discovery.waveSize));
+        const selected = recruit(view,tasks,Math.min(team.length,limit));
         if (!selected.length) continue;
         turn = (index+1)%3;
         log('localWave',selected.length,{hubId:id});
