@@ -77,12 +77,13 @@
     s.operation = { target, ports, activePorts:ports, reassigned:0, diversions:0, rate:6, queue:[], docks:[], returns:0,
       cycles:0, started:0, reloads:0, peakQueue:0, waitTotal:0, maxWait:0,
       sorties:0, lastDelivery:null, loadingUntil:null, returnAt:null };
-    if (s.dispatchMode==='adaptive') dispatch.attach(s.operation);
+    if (s.dispatchMode==='adaptive') dispatch.attach(s.operation,s.predictiveCharging);
     if (s.parallel) s.operation.parallel = { cohorts:new Map(),started:0,completed:0,
       peak:0,overlap:0,overlapSeconds:0,airbornePeak:0,reservedPeak:0 };
     if (s.dynamicCapacity) s.operation.parallel.workload={
       moves:0,adaptiveMoves:0,plans:0,accepted:0,forecastEnergySaved:0,forecastReadySaved:0,
       incoming:[0,0,0],outgoing:[0,0,0],lastMove:null };
+    if (s.predictiveCharging) s.operation.earlyReturn={batches:0,robots:0,rejected:0};
   }
 
   const parallelActive = s => !!s.operation.parallel?.cohorts.size;
@@ -481,7 +482,7 @@
 
   // Plan the cohort atomically. A diversion starts from the true position,
   // including for members whose pad changes when crossing paths are untangled.
-  function startReturn(s,group,reroute=false,preset) {
+  function startReturn(s,group,reroute=false,preset,early=false) {
     const op = s.operation;
     if (s.hubs) {
       const view = op.dispatch && !reroute && !preset ? dispatch.returnView(s,group) : s;
@@ -496,12 +497,6 @@
       if (!routes && share) {
         workloadChoice=hubs.workloadPlan({...view,energySafety:true},group);
         routes=workloadChoice.routes;
-        if (workloadChoice.evaluated) workload.plans++;
-        if (workloadChoice.accepted) {
-          workload.accepted++;
-          workload.forecastEnergySaved+=workloadChoice.energySaved;
-          workload.forecastReadySaved+=workloadChoice.readySaved;
-        }
       }
       if (!routes && s.parallel) {
         // Honor future diversion promises established by the closure check.
@@ -516,11 +511,44 @@
         else routes=hubs.plan(safety,group);
       }
       routes ??= hubs.plan(view,group);
+      if (early) {
+        // Early departures leave a still-active outbound cohort. Check the
+        // complete proposed traffic transaction on copies before altering
+        // a single parking claim or service reservation.
+        if (!routes || previewReturn(s,group,routes)) return false;
+      }
       if (!routes) {
         s.finished = s.stranded = true;
         s.endReason = 'noHub';
         log(s,'stranded',null,{reason:s.endReason});
         return;
+      }
+      if (s.predictiveCharging && share && !early) {
+        const proposal=hubs.predictivePlan({...view,energySafety:true},group,routes);
+        const m=s.energy.predictive;
+        if (proposal.evaluated) m.plans++;
+        if (proposal.accepted) {
+          if (previewReturn(s,group,proposal.routes)) m.guardRejected++;
+          else {
+            routes=proposal.routes;
+            // The predictive proposal supersedes the tentative workload
+            // variant. Do not attribute the same move to both rules.
+            if (workloadChoice?.accepted) workloadChoice={...workloadChoice,accepted:false};
+            m.accepted++;
+            m.forecastEnergySaved+=proposal.energySaved;
+            m.forecastReadySaved+=proposal.readySaved;
+            m.forecastTailSaved+=proposal.tailSaved;
+            log(s,'predictiveReturn',null,{amount:group.length,accepted:true,
+              hubId:group[0].hubId,energySaved:proposal.energySaved,
+              readySaved:proposal.readySaved,tailSaved:proposal.tailSaved});
+          }
+        }
+      }
+      if (workloadChoice?.evaluated) workload.plans++;
+      if (workloadChoice?.accepted) {
+        workload.accepted++;
+        workload.forecastEnergySaved+=workloadChoice.energySaved;
+        workload.forecastReadySaved+=workloadChoice.readySaved;
       }
       for (const {robotId,hubId,home} of routes) {
         const d = s.drones[robotId-1];
@@ -559,6 +587,15 @@
     // The ordinary radio snapshot was taken before dispatch. An emergency
     // landing at a different hive changes the robot's isolated network now.
     if (s.mesh?.split) network.refresh(s);
+    return true;
+  }
+
+  // The existing diversion guard expects drones already in the return
+  // state. A speculative new leg must use a read-only state snapshot.
+  function previewReturn(s,group,routes) {
+    const ids=new Set(group.map(d=>d.id));
+    const drones=s.drones.map(d=>ids.has(d.id) ? {...d,state:'returning'} : d);
+    return traffic.checkReturn({...s,drones},routes);
   }
 
   function returnMove(s,d,m) {
@@ -655,6 +692,34 @@
       for (const c of [...op.parallel.cohorts.values()]) {
         if (c.phase!=='flight') continue;
         const group=c.members.map(id=>s.drones[id-1]);
+        if (s.predictiveCharging) {
+          // At most one early batch per cohort, only after all configured
+          // demand has been acknowledged and assigned. New needs and
+          // failures still use the normal exclusive recovery logic.
+          const done=group.filter(d=>d.state==='done'&&d.target);
+          const outbound=group.filter(d=>!done.includes(d)&&d.state!=='returning');
+          if (!outbound.length) {
+            c.phase='returning';
+            if (done.length) startReturn(s,done);
+            if (s.finished) break;
+            continue;
+          }
+          const finalWork=!s.mesh.split&&!s.net.blackout&&s.hubs.every(h=>h.online)&&
+            s.tasks.length===op.target&&!s.net.pending&&!s.net.reservations.size&&!s.net.requests.size&&
+            !s.zones.some(z=>z.waiting)&&!s.tasks.some(t=>t.status==='open'||t.status==='waiting')&&
+            !s.drones.some(d=>d.queue.length);
+          if (!c.earlyAttempt && done.length>0 && done.length>=Math.ceil(group.length/2) &&
+              finalWork && !group.some(d=>d.diversionHome)) {
+            c.earlyAttempt=true;
+            if (startReturn(s,done,false,undefined,true)) {
+              op.earlyReturn.batches++;
+              op.earlyReturn.robots+=done.length;
+              log(s,'earlyReturn',null,{wave:c.id,hubId:c.hubId,amount:done.length});
+            } else op.earlyReturn.rejected++;
+          }
+          if (s.finished) break;
+          continue;
+        }
         if (!group.every(d=>d.state==='done' && d.target)) continue;
         c.phase='returning';
         startReturn(s,group);

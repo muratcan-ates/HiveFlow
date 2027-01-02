@@ -148,6 +148,31 @@
     return {site,index,ready,score,port:site.free.indexOf(next)};
   }
 
+  // At the end of a mission, choose a physically reachable pad with a
+  // short route and an early predicted charger. Check a small number of
+  // nearby pads against the actual route/energy quote rather than assuming
+  // Euclidean distance is travel time. The complete plan is compared later.
+  const chargeDuration=(points,rate)=>Math.max(0,Math.ceil(points*30/rate-1e-9))/30;
+  function predictiveOption(s,d,site) {
+    const nearby=site.pads.map((pad,i)=>({i,distance:distance(d,pad)}))
+      .sort((a,b)=>a.distance-b.distance || a.i-b.i);
+    const port=site.free.indexOf(Math.min(...site.free));
+    let best,count=0;
+    for (const {i:index} of nearby) {
+      const pad=site.pads[index];
+      if (!reachable(s,d,pad)) continue;
+      const flight=quote(s,d,pad);
+      if (!Number.isFinite(flight.cost)) continue;
+      const charge=chargeDuration(s.energy.goal(pad)-d.battery+flight.cost,s.operation.rate);
+      const ready=charge ? Math.max(flight.seconds,site.free[port])+charge : flight.seconds;
+      const score=ready+.20*flight.cost;
+      const option={site,index,ready,score,port,nextFree:charge ? ready : site.free[port]};
+      if (!best || score<best.score-1e-9) best=option;
+      if (++count===3) break;
+    }
+    return best;
+  }
+
   const readyPool=(s,hubId,moving)=>s.drones.filter(d=>d.hubId===hubId && d.role==='carrier' &&
     d.state==='done' && !d.target && !d.queue.length && d.cohort==null &&
     d.hops!=null && !s.net.reservations.has(d.id) && !moving.has(d.id)).length;
@@ -165,11 +190,12 @@
       }
     }
     const sites = s.hubs.filter(hub => hub.online).map(hub => ({
-      hub, free:s.energy ? s.energy.calendar(hub,moving) : calendar(hub,byId,s.operation.rate),
+      hub, free:workload==='predictive' ? s.energy.forecast(hub,moving) :
+        s.energy ? s.energy.calendar(hub,moving) : calendar(hub,byId,s.operation.rate),
       pads:hub.pads.filter(p => !occupied.has(key(p))),
     }));
     let target;
-    if (workload) {
+    if (workload===true) {
       target=Math.ceil(s.discovery.waveSize/Math.max(1,sites.length));
       for (const site of sites) {
         site.readyCount=readyPool(s,site.hub.id,moving);
@@ -178,15 +204,16 @@
     const routes = [];
     const priority = robots.slice().sort((a,b) => a.battery-b.battery || a.id-b.id);
     for (const robot of priority) {
-      const best = sites.map(site => workload ? workloadOption(s,robot,site,target) : option(s,robot,site)).filter(Boolean)
+      const best = sites.map(site => workload==='predictive' ? predictiveOption(s,robot,site) :
+        workload ? workloadOption(s,robot,site,target) : option(s,robot,site)).filter(Boolean)
         .sort((a,b) => a.score-b.score || a.site.hub.id-b.site.hub.id)[0];
       if (!best) {
         if (!repair(s,priority,sites,routes)) return null;
         break;
       }
       const { site, index, port, ready } = best;
-      site.free[port] = ready;
-      if (workload) site.readyCount++;
+      site.free[port] = best.nextFree ?? ready;
+      if (workload===true) site.readyCount++;
       const [pad] = site.pads.splice(index,1);
       routes.push({ robot, pad, hubId:site.hub.id });
     }
@@ -284,7 +311,65 @@
     return fallback;
   }
 
-  const api = { create, duration, plan, workloadPlan, PAD_PITCH };
+  // Compare complete, collision-untangled proposals using the same real
+  // calendars. The horizon includes already waiting/charging/returning
+  // carriers at every live hive. This predicts readiness, never permission
+  // to charge, and still needs the independent physical traffic check.
+  function tailEstimate(s,routes) {
+    const moving=new Set(routes.map(r=>r.robotId));
+    const arrivals=routes.map(r=>{
+      const d=s.drones[r.robotId-1];
+      return {d,hubId:r.hubId,home:r.home,...quote(s,d,r.home)};
+    });
+    if (arrivals.some(a=>!Number.isFinite(a.cost) || !s.hubs[a.hubId-1].online ||
+         a.d.battery-a.cost<s.net.reserve-1e-9)) return {energy:Infinity,ready:Infinity,latest:Infinity};
+    let energy=arrivals.reduce((sum,a)=>sum+a.cost,0),ready=0,latest=0;
+    for (const hub of s.hubs) {
+      if (!hub.online) continue;
+      const proposals=arrivals.filter(a=>a.hubId===hub.id).map(a=>({
+        id:a.d.id,arrival:a.seconds,work:chargeDuration(s.energy.goal(a.home)-a.d.battery+a.cost,s.operation.rate),
+      }));
+      const projected=s.energy.project(hub,moving,hub.queue,proposals);
+      for (const proposal of proposals) {
+        const done=projected.done.get(proposal.id);
+        ready+=done;
+        latest=Math.max(latest,done);
+      }
+      latest=Math.max(latest,...projected.free);
+    }
+    return {energy,ready,latest};
+  }
+
+  function predictivePlan(s,robots,baseline) {
+    const fallback={routes:baseline,evaluated:false,accepted:false,energySaved:0,readySaved:0,tailSaved:0};
+    // Do not perturb work allocation in the main mission phase. Even if
+    // some final carriers are still flying, consider known charging work
+    // when all demand has been acknowledged and assigned. No speculative
+    // arrivals are assumed for those remaining outbound carriers. New
+    // demand, recovery or isolation restores ordinary planning immediately.
+    if (!s.predictiveCharging || !s.energy?.project || !baseline || !robots.length ||
+        s.mesh?.split || s.net.blackout || !s.hubs.every(h=>h.online)) return fallback;
+    const terminal=s.stats.delivered===s.operation.target ||
+      (s.tasks.length===s.operation.target && !s.net.pending && !s.net.reservations.size &&
+       !s.net.requests.size && !s.zones.some(z=>z.waiting) &&
+       s.tasks.every(t=>['loading','flight','drop','delivered'].includes(t.status)) &&
+       !s.drones.some(d=>d.queue.length));
+    if (!terminal) return fallback;
+    const candidate=allocate({...s,energySafety:true},robots,'predictive');
+    fallback.evaluated=true;
+    if (!candidate) return fallback;
+    const before=tailEstimate(s,baseline), after=tailEstimate(s,candidate);
+    if (!Number.isFinite(before.ready) || !Number.isFinite(after.ready)) return fallback;
+    const energySaved=before.energy-after.energy, readySaved=before.ready-after.ready,
+      tailSaved=before.latest-after.latest;
+    if (energySaved>=-1e-8 && readySaved>=-1e-8 && tailSaved>1/30+1e-9) {
+      return {routes:candidate,evaluated:true,accepted:true,energySaved:Math.max(0,energySaved),
+        readySaved:Math.max(0,readySaved),tailSaved};
+    }
+    return fallback;
+  }
+
+  const api = { create, duration, plan, workloadPlan, predictivePlan, PAD_PITCH };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else globalThis.HiveHubs = api;
 })();

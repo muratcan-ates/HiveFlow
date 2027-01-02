@@ -6,6 +6,23 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında hem tek düzlemde hem üç irtifa katmanında uçuşları gösteriyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 2.1 · Öngörülü şarj ve son görev dönüşü
+
+İsteğe bağlı yeni plan; şarj sırası, rezervasyonlu dönüşlerin gerçek rota tahmini ve son görevi tamamlayan robotun güvenli erken dönüşünü birleştirir. Alternatif dönüş ve görev seçimi enerji, hazır olma ve fiziksel güvenlik denetimlerini korur. Tahminler gerçekleşmiş kazanç değildir.
+
+| Robot · tohum / koşul | 2.0 hazır bitiş (sn) | 2.1 hazır bitiş (sn) | Enerji değişimi |
+|---|---:|---:|---:|
+| 36 · 4 / kesinti | 296,53 | 297,10 | -0,33 % |
+| 36 · 17 / %50 kayıp | 292,60 | 291,20 | -0,04 % |
+| 36 · 42 / elle kesintisiz | 286,13 | 285,90 | +0,39 % |
+| 500 · 42 / kesinti | 585,13 | 582,57 | +0,07 % |
+| 1.000 · 42 / kesinti | 624,00 | 621,07 | -0,05 % |
+| 1.000 · 17 / %50 kayıp | 617,33 | 614,63 | -0,01 % |
+
+Altı yeni koşuda 3.300 kapsül teslim edildi; taşıyıcılar döndü, temas veya hava sahası ihlali gözlenmedi. 1.000 robot/tohum 42'de son teslim 565,43 saniyede değişmeden kaldı; teslim sonrası süre 58,57'den 55,63 saniyeye indi. 600 saniye hedefi henüz karşılanmadı. Küçük filoda sonuçlar karışık olduğu için özellik varsayılan olarak kapalıdır.
+
+**Arıza deneyi → Öngörülü şarj → Başlat**. Görevler panelindeki öngörülü plan, erken dönüş ve şarj sırası kayıtlarını incele. `npm run predictive` veya `node scripts/predictive-sweep.js 1000 both 17 stress` ile ölçümleri tekrar et. [Algoritma, deneyler ve sınırlar](docs/ongorulu-sarj.md)
+
 ## 2.0 · Dinamik kovan kapasitesi
 
 Kovanlar hazır taşıyıcı, bildirilmiş görevler, pil ve tahmini uçuş mesafesine göre gerçekten boşta kalan kapasiteyi paylaşabilir. Yakın zamanda dönüşü tamamlanacak kovanların nominal kapasitesi korunur. Hazır taşıyıcı eksiği olan kovanlar için alternatif dönüş rotaları karşılaştırılır; yalnızca tahmini hazır olma ve pil bütçesini kötüleştirmeyen planlar seçilebilir. Bağımsız kalkış ve yeni dinamik seçenek varsayılan olarak kapalıdır.

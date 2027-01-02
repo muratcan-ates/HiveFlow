@@ -1118,3 +1118,18 @@ button:disabled,select:disabled{cursor:default}
 @media(max-height:540px){
   .large #dynamicLive{display:none}
 }
+
+/* Forecast-driven charging remains subordinate to dynamic capacity. */
+#predictiveOption{margin:3px 0 8px;padding-left:40px}
+#predictiveOption label{display:flex;align-items:center;gap:8px;min-height:31px;cursor:pointer}
+#predictiveCharging{margin:0;width:17px;height:17px;accent-color:var(--mint);flex:none}
+#predictiveHint{margin-left:25px;color:#b9cee9;font-size:12px;line-height:1.45}
+#predictiveLive{color:#a4ead9;font-variant-numeric:tabular-nums}
+#predictiveForecast,#predictiveDispatch,#predictiveQueueNote,#predictiveEarlyReturn,#predictiveAccuracy{color:#cfe0fa}
+#predictiveTail{color:#a4ead9;font-weight:600}
+@media(max-width:470px){
+  #predictiveOption{padding-left:20px}
+  #ledger #predictiveReport dl>div{padding-inline:5px}
+  #ledger #predictiveReport dt{font-size:12px}
+  #ledger #predictiveReport dd{font-size:14px}
+}

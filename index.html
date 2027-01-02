@@ -63,7 +63,7 @@
   <header>
     <div class="wrap bar">
       <div class="brand"><div class="mark"><img src="assets/HiveFlow.svg" alt=""></div>HiveFlow</div>
-      <span class="version">v2.0.0</span>
+      <span class="version">v2.1.0</span>
       <nav>
         <button id="guideOpen"><svg><use href="#i-book"/></svg>Kovan modeli</button>
         <button id="save" aria-label="Verileri indir" title="Simülasyon verilerini CSV olarak indir"><svg><use href="#i-save"/></svg><span>Verileri indir</span></button>
@@ -81,6 +81,7 @@
           <label for="drill"><svg aria-hidden="true"><use href="#i-transfer"/></svg>Arıza deneyi</label>
           <div class="select"><select id="drill" aria-describedby="drillHint" autocomplete="off">
             <option value="none">Standart plan</option>
+            <option value="predictive">Öngörülü şarj</option>
             <option value="dynamic">Dinamik kapasite</option>
             <option value="parallel">Eş zamanlı kovanlar</option>
             <option value="energy">Göreve göre şarj</option>
@@ -213,6 +214,7 @@
           <span id="energyPartial"></span>
           <span id="energyReserved"></span>
           <span id="energyEarly"></span>
+          <span id="predictiveLive" hidden></span>
         </div>
         <section id="parallelLive" aria-label="Kovanların eş zamanlı görevleri" hidden>
           <div class="parallelHead">
@@ -383,6 +385,10 @@
             <label><input type="checkbox" id="dynamicCapacity" aria-describedby="dynamicCapacityHint">Dinamik kapasite paylaşımı</label>
             <p id="dynamicCapacityHint">İlk dalga turu ve ağ bölünmesinde taban pay kullanılır. Diğer dalgalarda bekleyen görevler, hazır taşıyıcılar ve pil durumuna göre pay değişebilir.</p>
           </div>
+          <div id="predictiveOption" hidden>
+            <label><input type="checkbox" id="predictiveCharging" aria-describedby="predictiveHint">Öngörülü şarj planlaması</label>
+            <p id="predictiveHint">Göreve hazır olma tahminleriyle dönüş, şarj sırası ve görev ataması için güvenli seçenekler karşılaştırılır.</p>
+          </div>
           <div id="priorityOption" hidden>
             <label><input type="checkbox" id="emergency" aria-describedby="priorityHint">Acil yardım önceliği</label>
             <p id="priorityHint">Sağlık malzemesine öncelik verilir. Uzun süre bekleyen su ve gıda talepleri de sıra alır.</p>
@@ -547,6 +553,22 @@
               <tbody id="dynamicRows"></tbody>
             </table>
             <p>Toplam ayrılan, tüm dalgalardan birikimli taşıyıcı sayısıdır. Aynı robot birden fazla dalgada sayılabilir. Taban pay, açık kovanların eşit kapasite paylaşımına dayanır. Gelen ve giden, bağlı kovanlar arasında normal görev dönüşünde farklı kovana yönlendirilen robotları sayar. Fiziksel varış sayısı değildir.</p>
+          </section>
+          <section id="predictiveReport" aria-labelledby="predictiveTitle" hidden>
+            <h3 id="predictiveTitle">Öngörülü şarj planlaması</h3>
+            <p id="predictiveSummary"></p>
+            <dl>
+              <div><dt>Seçilen dönüş planı</dt><dd id="predictiveReturns"></dd></div>
+              <div><dt>Seçilen görev planı</dt><dd id="predictiveTasks"></dd></div>
+              <div><dt>Şarj sırası değişimi</dt><dd id="predictiveQueues"></dd></div>
+            </dl>
+            <p id="predictiveForecast"></p>
+            <p id="predictiveDispatch"></p>
+            <p id="predictiveQueueNote"></p>
+            <p id="predictiveEarlyReturn"></p>
+            <p id="predictiveAccuracy"></p>
+            <p id="predictiveTail"></p>
+            <p>Tahmini kazançlar plan karşılaştırmalarına dayanır; toplanan tahminler birbirini örtebilir. Ölçülen operasyon süresi veya garanti edilen pil tasarrufu değildir. Gerçek sonuç, teslimat ve fiziksel şarj kayıtlarından hesaplanır.</p>
           </section>
           <section id="energyReport" aria-labelledby="energyTitle" hidden>
             <h3 id="energyTitle">Göreve göre şarj</h3>
@@ -766,6 +788,7 @@
         <div class="select"><select id="eventGroup">
           <option value="mission">Keşif ve görev</option>
           <option value="rescue">Devir ve roller</option>
+          <option id="predictiveFilter" value="predictive" hidden>Öngörülü şarj</option>
           <option id="dynamicFilter" value="dynamic" hidden>Dinamik kapasite</option>
           <option id="parallelFilter" value="parallel" hidden>Kovan dalgaları</option>
           <option id="energyFilter" value="energy" hidden>Şarj planı</option>
@@ -821,6 +844,9 @@
     <article>
       <h2 id="guideTitle">Kovan modeli nasıl çalışıyor?</h2>
       <p>HiveWing taşıyıcıları HivePod kapsüllerini yardım bölgelerine götürür. Bir kapsül ancak iniş süresi dolduğunda teslim edilmiş sayılır. Harita ve talepler kurgusaldır.</p>
+      <h3>Öngörülü şarj</h3>
+      <p><b>Arıza deneyi → Öngörülü şarj → Başlat</b> ile tahminle çalışan planlamayı dene. Standart planda dinamik kapasite paylaşımını açınca <b>Öngörülü şarj planlaması</b> seçeneği görünür.</p>
+      <p><b>Görevler → Öngörülü şarj planlaması</b> bölümünden seçilen ve değerlendirilen planları, şarj sırası değişikliklerini ve tahmin edilen kazançları izle. <b>Son teslimden göreve hazır bitişe</b> geçen süre gerçek simülasyon kayıtlarından hesaplanır. Mevcut uçuş güvenliği ve pil rezervi sınırları korunur.</p>
       <h3>Dinamik kapasite</h3>
       <p><b>Arıza deneyi → Dinamik kapasite → Başlat</b> ile kovanların ortak taşıyıcı alanını ihtiyaca göre nasıl paylaştığını izle. Standart planda eş zamanlı kovanları açtığında <b>Dinamik kapasite paylaşımı</b> seçeneği görünür.</p>
       <p><b>Görevler → Dinamik kovan kapasitesi</b> bölümünde kapasite kararlarını, taban pay üzerindeki ayırmaları, uyarlı dönüş planlarını ve en büyük kovan dalgalarını gör. İlk dalga turunda ve ağ bölünmesinde taban pay kullanılır. Bağlantı açıkken, bir kovan normal bir dalga için yeterli hazır taşıyıcı bulamazsa alternatif dönüş planları değerlendirilir. Tahmini hazır olma süresi ve pil maliyeti kötüleşmeyen, taşıyıcı açığını azaltan plan seçilir. Ortak taşıyıcı sınırı ve güvenli uçuş denetimi değişmez.</p>
