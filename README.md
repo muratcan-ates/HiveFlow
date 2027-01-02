@@ -6,6 +6,23 @@
 
 *Görsel, projenin tasarım fikrini gösteriyor. Çalışan model temsili bir İstanbul haritasında hem tek düzlemde hem üç irtifa katmanında uçuşları gösteriyor. Gerçek uçuş, sensör, aerodinamik veya afet yönlendirme sistemi içermez.*
 
+## 2.3 · Çok hedefli son aşama optimizasyonu
+
+İsteğe bağlı kural son görev grubunu, dönüş ve şarj sırasını nominal ve ek gecikme tahminlerine göre karşılaştırır. İlk geniş kapsamlı deneyde teslimat gecikmeleri görüldüğünden yeni seçimler son aşamaya sınırlandı. Gerçek rota, pil, görev kimliği ve şarj denetimleri değişmez.
+
+| Robot · tohum / koşul | 2.2 hazır (sn) | 2.3 hazır (sn) | Enerji değişimi |
+|---|---:|---:|---:|
+| 36 · 4 / kesinti | 297,10 | 297,10 | 0,00 % |
+| 36 · 17 / %50 kayıp | 291,20 | 291,23 | -0,07 % |
+| 36 · 42 / elle kesintisiz | 286,27 | 285,63 | -0,13 % |
+| 500 · 42 / kesinti | 565,50 | 565,87 | -0,00 % |
+| 1.000 · 17 / %50 kayıp | 615,27 | 614,53 | -0,00 % |
+| 1.000 · 42 / kesinti | 617,23 | 615,20 | 0,01 % |
+
+Altı final koşuda 3.300 kapsül ve dönüş tamamlandı; son sağlık ve son teslim v2.2 ile aynı kaldı. 1.000 robotta hazır bitiş 2,03 sn ve %50 kayıpta 0,74 sn iyileşti, ancak 600 sn hedefi henüz sağlanmadı. Yeni son görev seçimi yalnızca kontrollü testlerde kabul gördü; gerçek koşulda 10 dönüş ve 49 kuyruk kararı kabul edildi. 356 test geçti. Özellik varsayılan kapalıdır.
+
+**Arıza deneyi → Çok hedefli optimizasyon → Başlat**. Görevler paneli ve CSV'de tahmini kazançlar ile gerçekleşen süreleri ayrı incele. `npm run objective` veya `node scripts/multiobjective-sweep.js 1000 both 17 stress`. [Algoritma ve deneyler](docs/cok-hedefli-optimizasyon.md)
+
 ## 2.2 · Kalkış öncesi öngörülü filo planı
 
 İsteğe bağlı yeni seçenek, doğrulanmış ve atanmış gidiş görevlerinin olası dönüş şarjlarını mevcut işlerle birlikte tahmin eder. Kovana ait mevcut görev kimliklerini ve iniş noktalarını koruyarak alternatif ekipleri ve eş zamanlı kullanılabilir kapasite paylarını değerlendirir. Öngörüyü gerçek uçuş/şarj kararlarından ayırır; ağ bölünmesinde ve öncelikli görevlerde temkinli plan korunur.

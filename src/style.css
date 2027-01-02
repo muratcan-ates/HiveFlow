@@ -1148,3 +1148,20 @@ button:disabled,select:disabled{cursor:default}
   #ledger #fleetPlanReport dt{font-size:12px}
   #ledger #fleetPlanReport dd{font-size:14px}
 }
+
+/* Opt-in multi-objective decision layer. */
+#objectiveOption{margin:3px 0 8px;padding-left:55px}
+#objectiveOption label{display:flex;align-items:center;gap:8px;min-height:31px;cursor:pointer}
+#multiObjective{margin:0;width:17px;height:17px;accent-color:var(--mint);flex:none}
+#objectiveHint{margin-left:25px;color:#b9cee9;font-size:12px;line-height:1.45}
+#objectiveLive{color:#a4ead9;font-variant-numeric:tabular-nums}
+#objectiveReport p{overflow-wrap:anywhere}
+#objectiveGuard,#objectiveDispatchEstimates,#objectiveReturnEstimates,#objectiveQueueEstimates,
+#objectiveLastDispatch,#objectiveLastReturn,#objectiveLastQueue{color:#cfe0fa}
+#objectiveActual{color:#a4ead9;font-weight:600}
+@media(max-width:470px){
+  #objectiveOption{padding-left:30px}
+  #ledger #objectiveReport dl>div{padding-inline:5px}
+  #ledger #objectiveReport dt{font-size:12px}
+  #ledger #objectiveReport dd{font-size:14px}
+}

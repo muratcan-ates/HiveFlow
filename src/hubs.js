@@ -369,7 +369,195 @@
     return fallback;
   }
 
-  const api = { create, duration, plan, workloadPlan, predictivePlan, PAD_PITCH };
+  // The multi-objective return policy optimizes a guarded v2.2 assignment,
+  // never task ownership or the real charger. All live queue/seat forecasts
+  // are compared twice, with and without already committed outbound work.
+  // Poorly predicted outbound returns must not be the sole reason to accept
+  // an improvement. Preserve the full v2.2 plan while
+  // any unassigned demand remains.
+  function multiObjectivePlan(s,robots,baseline) {
+    const fallback={routes:baseline,evaluated:0,accepted:false,energySaved:0,readySaved:0,
+      tailSaved:0,arrivalSaved:0};
+    if (!s.multiObjective || !s.energy?.project || !s.energy?.outboundForecast ||
+        !baseline || !robots.length || s.mesh?.split || s.net.blackout ||
+        !s.hubs.every(h=>h.online) || s.discovery.wave<s.hubs.length ||
+        s.net.pending || s.net.reservations.size || s.net.requests.size ||
+        s.drones.some(d=>d.queue.length) ||
+        s.emergency && s.zones.some(z=>z.id==='A' && z.waiting) ||
+        !robots.every(d=>d.role==='carrier' && d.state==='done' && d.target &&
+          d.cohort!=null && !d.diversionHome && !d.scoutTopup && !d.rescueTopup)) return fallback;
+    const terminal=s.stats.delivered===s.operation.target ||
+      (s.tasks.length===s.operation.target && !s.zones.some(z=>z.waiting) &&
+        s.tasks.every(t=>['loading','flight','drop','delivered'].includes(t.status)));
+    // Keep the full v2.2 mid-mission plan: a local forecast gain can
+    // change the next cycle and postpone later deliveries.
+    if (!terminal) return fallback;
+    const moving=new Set(robots.map(d=>d.id)),byId=new Map(robots.map(d=>[d.id,d]));
+    if (moving.size!==robots.length || baseline.length!==robots.length) return fallback;
+
+    // Baseline destinations remain candidates; non-moving carriers' home
+    // and diversion promises are unavailable even if a robot is airborne.
+    const occupied=new Set();
+    for (const d of s.drones) {
+      if (moving.has(d.id) || d.state==='failed') continue;
+      if (d.home) occupied.add(key(d.home));
+      if (d.diversionHome) occupied.add(key(d.diversionHome));
+    }
+    const sites=s.hubs.map(h=>({hub:h,pads:h.pads.filter(p=>!occupied.has(key(p))),
+      known:s.energy.outboundForecast(h).filter(p=>!moving.has(p.id))}));
+    const byHub=new Map(sites.map(site=>[site.hub.id,site]));
+    for (const site of sites) {
+      site.keys=new Set(site.pads.map(key));
+      if (site.known.some(p=>!Number.isFinite(p.arrival)||!Number.isFinite(p.work))) return fallback;
+    }
+    const safe={...s,energySafety:true},cache=new Map(),goals=new Map();
+    function routeInfo(d,pad,hubId) {
+      const k=d.id+':'+key(pad);
+      if (!cache.has(k)) {
+        const flight=quote(s,d,pad);
+        if (!goals.has(key(pad))) goals.set(key(pad),s.energy.goal(pad));
+        cache.set(k,reachable(safe,d,pad) && Number.isFinite(flight.seconds) &&
+          Number.isFinite(flight.cost) ? {...flight,
+            work:chargeDuration(goals.get(key(pad))-d.battery+flight.cost,s.operation.rate)} : null);
+      }
+      const info=cache.get(k);
+      return info && {...info,id:d.id,robot:d,pad,hubId};
+    }
+    function validate(routes) {
+      const ids=new Set(),pads=new Set(),list=[];
+      if (!routes || routes.length!==robots.length) return null;
+      for (const r of routes) {
+        const d=byId.get(r.robotId),site=byHub.get(r.hubId),k=key(r.home);
+        if (!d || !site?.keys.has(k) || ids.has(d.id) || pads.has(k)) return null;
+        const info=routeInfo(d,r.home,r.hubId);
+        if (!info) return null;
+        list.push(info); ids.add(d.id); pads.add(k);
+      }
+      return list;
+    }
+    // Include every queue completion and all occupied port clocks, plus
+    // zero-work arrivals (which need not occupy a charger). These are
+    // relative seconds; energy is in battery percentage points.
+    function estimate(list) {
+      const energy=list.reduce((sum,a)=>sum+a.cost,0),arrival=Math.max(...list.map(a=>a.seconds));
+      const absolute=[{energy,arrival,ready:0,tail:arrival},{energy,arrival,ready:0,tail:arrival}];
+      for (const site of sites) {
+        const proposals=list.filter(a=>a.hubId===site.hub.id).map(a=>({id:a.id,arrival:a.seconds,work:a.work}));
+        for (let f=0; f<2; f++) {
+          const projected=s.energy.project(site.hub,moving,site.hub.queue,
+            f ? [...proposals,...site.known] : proposals);
+          absolute[f].ready+=[...projected.done.values()].reduce((sum,t)=>sum+t,0);
+          absolute[f].tail=Math.max(absolute[f].tail,...projected.free,...projected.done.values());
+        }
+      }
+      return absolute;
+    }
+    const base=validate(baseline);
+    if (!base) return fallback;
+    const before=estimate(base);
+    if (before.some(x=>Object.values(x).some(v=>!Number.isFinite(v)))) return fallback;
+    let best=null;
+    const count=robots.length;
+    const result=list=>list.map(a=>({robotId:a.robot.id,hubId:a.hubId,home:{x:a.pad.x,y:a.pad.y}}))
+      .sort((a,b)=>a.robotId-b.robotId);
+    const signature=lst=>lst.slice().sort((a,b)=>a.robotId-b.robotId)
+      .map(a=>a.robotId+':'+a.hubId+':'+key(a.home)).join(';');
+    const seen=new Set([signature(baseline)]);
+    function compare(list) {
+      if (!list) return;
+      const routes=result(list),sig=signature(routes);
+      if (seen.has(sig)) return;
+      seen.add(sig);
+      const checked=validate(routes);
+      if (!checked) return;
+      fallback.evaluated++;
+      const after=estimate(checked),savings={};
+      for (const metric of ['energy','ready','tail','arrival']) {
+        // Report a conservative paired improvement, not a sum of
+        // incomparable alternative scenarios.
+        savings[metric+'Saved']=Math.min(...after.map((x,i)=>before[i][metric]-x[metric]));
+      }
+      if (Object.values(savings).some(v=>!Number.isFinite(v)||v< -1e-8) ||
+          !(savings.tailSaved>1/30+1e-9 || savings.arrivalSaved>1/30+1e-9 ||
+            savings.readySaved>1/30+1e-9 || savings.energySaved>.01)) return;
+      for (const k of Object.keys(savings)) savings[k]=Math.max(0,savings[k]);
+      // Prefer a shorter global horizon, then independent landing time;
+      // average readiness and energy break ties without trading them off.
+      const score=[savings.tailSaved,savings.arrivalSaved,savings.readySaved/count,savings.energySaved/count];
+      const i=best ? score.findIndex((v,k)=>Math.abs(v-best.score[k])>1e-8) : -1;
+      if (!best || i>=0 && score[i]>best.score[i]) best={routes,...savings,score};
+    }
+
+    // Keep only a few nearby *free* options. Distance is a shortlist filter,
+    // not a claim about true travel time or energy in the flight corridors.
+    const nearest=(d,site,used)=>{
+      const near=[];
+      for (const p of site.pads) {
+        if (used.has(key(p))) continue;
+        const dist=(d.x-p.x)**2+(d.y-p.y)**2;
+        let i=near.findIndex(a=>a.dist>dist || a.dist===dist && key(a.pad)>key(p));
+        if (i<0) i=near.length;
+        if (i>=4) continue;
+        near.splice(i,0,{pad:p,dist});
+        if (near.length>4) near.pop();
+      }
+      return near.map(a=>routeInfo(d,a.pad,site.hub.id)).filter(Boolean);
+    };
+    const order=base.slice().sort((a,b)=>b.seconds-a.seconds || a.robot.battery-b.robot.battery || a.id-b.id);
+    const ledger=new Set(base.map(a=>key(a.pad)));
+    const local=[];
+    for (const a of order) {
+      ledger.delete(key(a.pad));
+      const options=[a,...nearest(a.robot,byHub.get(a.hubId),ledger)];
+      // Same robot, same hive, no increase in either landing delay or the
+      // amount of physical charge required by this pad.
+      const chosen=options.filter(b=>b.seconds<=a.seconds+1e-9 &&
+        b.cost<=a.cost+1e-9 && b.work<=a.work+1e-9)
+        .sort((a,b)=>a.seconds+a.work+.20*a.cost-(b.seconds+b.work+.20*b.cost) ||
+          key(a.pad).localeCompare(key(b.pad)))[0];
+      local.push({...chosen}); ledger.add(key(chosen.pad));
+    }
+    // First candidate keeps the same hive assignments. The independent
+    // operation traffic preview additionally checks moving obstacles.
+    for (const site of sites) untangle(safe,local.filter(a=>a.hubId===site.hub.id));
+    compare(local);
+
+    // With all tasks committed, try a bounded cross-hive assignment using
+    // known outbound work. Preserve uniqueness here as well; an incomplete
+    // plan is simply discarded. Final comparison replays the full ETA order
+    // against both calendars so this greedy clock is never authoritative.
+    if (terminal) {
+      const booked=new Set(),chosen=[];
+      const clocks=new Map(sites.map(site=>[site.hub.id,
+        s.energy.project(site.hub,moving,site.hub.queue,site.known).free.slice()]));
+      for (const a of order) {
+        let next=null;
+        for (const site of sites) {
+          const free=clocks.get(site.hub.id),port=free.indexOf(Math.min(...free));
+          for (const b of nearest(a.robot,site,booked)) {
+            const done=b.work ? Math.max(b.seconds,free[port])+b.work : b.seconds,
+              score=done+.20*b.cost;
+            if (!next || score<next.score-1e-9) next={...b,port,done,score};
+          }
+        }
+        if (!next) { chosen.length=0; break; }
+        if (next.work) clocks.get(next.hubId)[next.port]=next.done;
+        booked.add(key(next.pad)); chosen.push(next);
+      }
+      if (chosen.length===count) {
+        chosen.sort((a,b)=>a.id-b.id);
+        untangle(safe,chosen);
+        compare(chosen);
+      }
+    }
+    if (best) {
+      const {score,...selected}=best;
+      return {...selected,evaluated:fallback.evaluated,accepted:true};
+    }
+    return fallback;
+  }
+
+  const api = { create, duration, plan, workloadPlan, predictivePlan, multiObjectivePlan, PAD_PITCH };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else globalThis.HiveHubs = api;
 })();

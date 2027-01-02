@@ -23,6 +23,7 @@
       e.project=project;
     }
     if (s.adaptiveFleet) e.outboundForecast=outboundForecast;
+    if (s.multiObjective) e.multiQueue={evaluated:0,accepted:0,tailSaved:0,readySaved:0,robustSaved:0,last:null};
     function log(type,id,fields) {
       const event={type,time:s.time,robotId:id,from:null,taskId:null,target:null,bids:0,...fields};
       s.events.push(event);
@@ -68,7 +69,7 @@
     // Read-only estimate of the physical charger queue. An actual arrival
     // supersedes a stale appointment; flights with a live reservation use
     // the remaining itinerary. Forecast clocks cannot create a real charge.
-    function project(hub,ignore,order=hub.queue,proposals=[]) {
+    function project(hub,ignore,order=hub.queue,proposals=[],stress=0) {
       const free=Array(hub.ports).fill(0),done=new Map();
       const left=id=>duration(robot(id).chargeGoal-robot(id).battery,rate);
       for (const id of hub.docks) free[robot(id).chargePort-1]=left(id);
@@ -91,6 +92,18 @@
           work=duration(d.chargeGoal-d.battery+remaining(plan,Math.round(s.time*30)),rate);
         }
         inbound.push({id,arrival,work});
+      }
+      if (stress) {
+        // Deterministic sensitivity scenario, not synthetic physical
+        // arrivals: varying relative ETA and work of future reservations.
+        // The nominal ledger and actual docking rules stay unchanged.
+        const scale=Math.min(3,Math.max(1,e.predictive.etaErrorTotal/
+          Math.max(1,e.predictive.used)));
+        for (let i=0;i<inbound.length;i++) {
+          const item=inbound[i],offset=(item.id+stress)%3;
+          inbound[i]={...item,arrival:item.arrival+scale*offset/2,
+            work:item.work>0 ? item.work+offset/6 : 0};
+        }
       }
       inbound.sort((a,b)=>a.arrival-b.arrival || a.id-b.id);
       for (const item of inbound) append(item.id,item.arrival,item.work);
@@ -190,6 +203,25 @@
         const gain=before-latest([candidate,...fifo.filter(item=>item!==candidate)]);
         if (gain>saved+1/30+1e-9) { id=candidate; saved=gain; }
       }
+      // v2.3 compares against the actual v2.1 next admission (not a
+      // weaker FIFO reference). Only one physical admission is changed;
+      // no prospective sequence is committed and no charger is held idle.
+      if (e.multiQueue) {
+        const candidate=objectiveAdmission(hub,id??fifo[0],work);
+        if (candidate) {
+          const prior=fifo[0],m=e.multiQueue;
+          fifo.splice(fifo.indexOf(candidate.id),1);
+          fifo.unshift(candidate.id);
+          m.accepted++;
+          m.tailSaved+=candidate.tailSaved;
+          m.readySaved+=candidate.readySaved;
+          m.robustSaved+=candidate.robustSaved;
+          m.last=log('objectiveQueue',candidate.id,{hubId:hub.id,previousRobotId:prior,
+            baselineRobotId:id??prior,forecastSaved:candidate.tailSaved,
+            readySaved:candidate.readySaved,robustSaved:candidate.robustSaved});
+          return;
+        }
+      }
       if (id===null) return;
       const prior=fifo[0];
       // Only make the next decision, re-evaluate after the physical dock
@@ -199,6 +231,47 @@
       e.predictive.queueReorders++;
       e.predictive.forecastQueueTailSaved+=saved;
       log('chargeQueueOptimized',id,{hubId:hub.id,previousRobotId:prior,forecastSaved:saved});
+    }
+
+    // Compare nominal finish time and sum of ready clocks with two bounded
+    // perturbed inbound calendars. The old longest-first decision remains
+    // the actual fallback. Candidate rank sampling keeps the number of
+    // projections independent of fleet size (at most twelve alternatives).
+    function objectiveAdmission(hub,baseline,work) {
+      const fifo=hub.queue, head=id=>[id,...fifo.filter(other=>other!==id)];
+      const sorted=fifo.slice().sort((a,b)=>work(a)-work(b)||a-b);
+      const choices=new Set(fifo.length<=12 ? fifo : [
+        ...fifo.slice(0,3),...sorted.slice(0,3),...sorted.slice(-3),
+        sorted[Math.floor(sorted.length/4)],sorted[Math.floor(sorted.length/2)],
+        sorted[Math.floor(3*sorted.length/4)]]);
+      const evaluate=id=>{
+        const order=head(id);
+        const p=project(hub,undefined,order);
+        const ready=[...p.done.values()].reduce((n,x)=>n+x,0);
+        const tail=Math.max(0,...p.free,...p.done.values());
+        const robust=[1,2].map(k=>{
+          const q=project(hub,undefined,order,[],k);
+          return Math.max(0,...q.free,...q.done.values());
+        });
+        return {tail,ready,robust};
+      };
+      const before=evaluate(baseline),m=e.multiQueue;
+      let best=null;
+      for (const id of choices) {
+        if (id===baseline) continue;
+        m.evaluated++;
+        const after=evaluate(id);
+        if (after.tail>before.tail+1e-8||after.ready>before.ready+1e-8||
+            after.robust.some((v,i)=>v>before.robust[i]+1e-8)) continue;
+        const tailSaved=Math.max(0,before.tail-after.tail);
+        const readySaved=Math.max(0,before.ready-after.ready);
+        const robustSaved=Math.max(0,Math.max(...before.robust)-Math.max(...after.robust));
+        if (tailSaved<1/30-1e-8&&readySaved<.5&&robustSaved<1/30-1e-8) continue;
+        const score=tailSaved+robustSaved+.05*readySaved/fifo.length;
+        if (!best||score>best.score+1e-8||Math.abs(score-best.score)<=1e-8&&id<best.id)
+          best={id,score,tailSaved,readySaved,robustSaved};
+      }
+      return best;
     }
 
     function cancel(id) {

@@ -77,13 +77,14 @@
     s.operation = { target, ports, activePorts:ports, reassigned:0, diversions:0, rate:6, queue:[], docks:[], returns:0,
       cycles:0, started:0, reloads:0, peakQueue:0, waitTotal:0, maxWait:0,
       sorties:0, lastDelivery:null, loadingUntil:null, returnAt:null };
-    if (s.dispatchMode==='adaptive') dispatch.attach(s.operation,s.predictiveCharging,s.adaptiveFleet);
+    if (s.dispatchMode==='adaptive') dispatch.attach(s.operation,s.predictiveCharging,s.adaptiveFleet,s.multiObjective);
     if (s.parallel) s.operation.parallel = { cohorts:new Map(),started:0,completed:0,
       peak:0,overlap:0,overlapSeconds:0,airbornePeak:0,reservedPeak:0 };
     if (s.dynamicCapacity) s.operation.parallel.workload={
       moves:0,adaptiveMoves:0,plans:0,accepted:0,forecastEnergySaved:0,forecastReadySaved:0,
       incoming:[0,0,0],outgoing:[0,0,0],lastMove:null };
     if (s.predictiveCharging) s.operation.earlyReturn={batches:0,robots:0,rejected:0};
+    if (s.multiObjective) s.operation.multiReturn={evaluated:0,accepted:0,guardRejected:0,energySaved:0,readySaved:0,tailSaved:0,arrivalSaved:0,last:null};
   }
 
   const parallelActive = s => !!s.operation.parallel?.cohorts.size;
@@ -523,6 +524,7 @@
         log(s,'stranded',null,{reason:s.endReason});
         return;
       }
+      let predictiveChoice=null;
       if (s.predictiveCharging && share && !early) {
         const proposal=hubs.predictivePlan({...view,energySafety:true},group,routes);
         const m=s.energy.predictive;
@@ -531,18 +533,42 @@
           if (previewReturn(s,group,proposal.routes)) m.guardRejected++;
           else {
             routes=proposal.routes;
-            // The predictive proposal supersedes the tentative workload
-            // variant. Do not attribute the same move to both rules.
-            if (workloadChoice?.accepted) workloadChoice={...workloadChoice,accepted:false};
-            m.accepted++;
-            m.forecastEnergySaved+=proposal.energySaved;
-            m.forecastReadySaved+=proposal.readySaved;
-            m.forecastTailSaved+=proposal.tailSaved;
-            log(s,'predictiveReturn',null,{amount:group.length,accepted:true,
-              hubId:group[0].hubId,energySaved:proposal.energySaved,
-              readySaved:proposal.readySaved,tailSaved:proposal.tailSaved});
+            predictiveChoice=proposal;
           }
         }
+      }
+      if (s.multiObjective && share) {
+        const proposal=hubs.multiObjectivePlan({...view,energySafety:true},group,routes);
+        const m=op.multiReturn;
+        if (proposal.evaluated) m.evaluated+=typeof proposal.evaluated==='number' ? proposal.evaluated : 1;
+        if (proposal.accepted) {
+          if (previewReturn(s,group,proposal.routes)) m.guardRejected++;
+          else {
+            routes=proposal.routes;
+            // Count only the final physical selection, not superseded
+            // tentative v2.0/v2.1 plans. Improvements are relative to the
+            // guarded v2.2 fallback rather than cumulative realized gain.
+            predictiveChoice=null;
+            if (workloadChoice?.accepted) workloadChoice={...workloadChoice,accepted:false};
+            m.accepted++;
+            for (const key of ['energySaved','readySaved','tailSaved','arrivalSaved']) m[key]+=proposal[key];
+            log(s,'objectiveReturn',null,{amount:group.length,accepted:true,hubId:group[0].hubId,
+              energySaved:proposal.energySaved,readySaved:proposal.readySaved,
+              tailSaved:proposal.tailSaved,arrivalSaved:proposal.arrivalSaved});
+            m.last=s.events[s.events.length-1];
+          }
+        }
+      }
+      if (predictiveChoice) {
+        const m=s.energy.predictive;
+        if (workloadChoice?.accepted) workloadChoice={...workloadChoice,accepted:false};
+        m.accepted++;
+        m.forecastEnergySaved+=predictiveChoice.energySaved;
+        m.forecastReadySaved+=predictiveChoice.readySaved;
+        m.forecastTailSaved+=predictiveChoice.tailSaved;
+        log(s,'predictiveReturn',null,{amount:group.length,accepted:true,
+          hubId:group[0].hubId,energySaved:predictiveChoice.energySaved,
+          readySaved:predictiveChoice.readySaved,tailSaved:predictiveChoice.tailSaved});
       }
       if (workloadChoice?.evaluated) workload.plans++;
       if (workloadChoice?.accepted) {
